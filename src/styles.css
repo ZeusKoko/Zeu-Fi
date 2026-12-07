@@ -1,0 +1,58 @@
+@import url('https://fonts.googleapis.com/icon?family=Material+Icons');
+@import "tailwindcss";
+
+@theme {
+  --font-display: 'Outfit', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --color-ivory: #FFFCE1;
+  --color-sand: #FFDDB0;
+  --color-peach: #FFBE91;
+  --color-sky: #CFEBFF;
+  --color-ink: #1F1D1A;
+  --color-ink-muted: #57524A;
+  --color-hairline: #E6DEC6;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #FFFCE1;
+    color: #1F1D1A;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes batteryShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.animate-battery-shimmer {
+  animation: batteryShimmer 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-battery-shimmer,
+  .transition-all,
+  .transition-transform {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}

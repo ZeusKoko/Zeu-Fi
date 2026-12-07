@@ -1,0 +1,6 @@
+{
+  "name": "Airtel 5G Router Console",
+  "description": "Manage your Airtel 5G router on a 15 Mbps unlimited plan with live speed monitoring, connected devices, battery status, and network settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
