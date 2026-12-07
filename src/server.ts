@@ -67,6 +67,17 @@ app.get('/api/zlt/status', (_req, res) => {
   res.json(zltBridge.getStatus());
 });
 
+app.post('/api/zlt/probe', async (req, res) => {
+  const body = (req.body ?? {}) as {routerUrl?: unknown};
+  const routerUrl = typeof body.routerUrl === 'string' ? body.routerUrl : '';
+  const result = await zltBridge.probe(routerUrl);
+  if (!result.ok) {
+    res.status(400).json({ok: false, error: result.error});
+    return;
+  }
+  res.json({ok: true, report: result.report});
+});
+
 app.post('/api/zlt/connect', async (req, res) => {
   const body = (req.body ?? {}) as {routerUrl?: unknown; password?: unknown};
   const routerUrl = typeof body.routerUrl === 'string' ? body.routerUrl : '';
@@ -74,10 +85,15 @@ app.post('/api/zlt/connect', async (req, res) => {
 
   const result = await zltBridge.connect(routerUrl, password);
   if (!result.ok) {
-    res.status(400).json({ok: false, error: result.error, ...zltBridge.getStatus()});
+    res.status(400).json({
+      ok: false,
+      error: result.error,
+      report: result.report,
+      ...zltBridge.getStatus(),
+    });
     return;
   }
-  res.json({ok: true, ...zltBridge.getStatus()});
+  res.json({ok: true, report: result.report, ...zltBridge.getStatus()});
 });
 
 app.post('/api/zlt/disconnect', (_req, res) => {

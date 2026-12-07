@@ -25,7 +25,7 @@ import {
   isDeviceOnlineUnderSettings,
   round1,
 } from '../logic/router-engine';
-import type {ZltTelemetrySnapshot} from '../../server/zlt-bridge';
+import type {RouterProbeReport, ZltTelemetrySnapshot} from '../../server/zlt-bridge';
 
 const STORAGE_KEY = 'airtel_5g_router_state_v1';
 
@@ -67,8 +67,10 @@ export class RouterState {
   // ZLT X17U Live Bridge State
   readonly bridgeConnected = signal<boolean>(false);
   readonly bridgeConnecting = signal<boolean>(false);
+  readonly bridgeProbing = signal<boolean>(false);
   readonly bridgeRouterUrl = signal<string>('http://192.168.1.1');
   readonly bridgeError = signal<string | null>(null);
+  readonly bridgeProbeReport = signal<RouterProbeReport | null>(null);
   readonly bridgeLiveDownloadMbps = signal<number | null>(null);
   readonly bridgeLiveUploadMbps = signal<number | null>(null);
 
@@ -188,6 +190,42 @@ export class RouterState {
     }
   }
 
+  async probeZltRouter(routerUrl: string): Promise<void> {
+    if (!this.isBrowser) return;
+    this.bridgeProbing.set(true);
+    this.bridgeError.set(null);
+    this.bridgeRouterUrl.set(routerUrl);
+    this.persistToStorage();
+
+    try {
+      const res = await fetch('/api/zlt/probe', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({routerUrl}),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        report?: RouterProbeReport;
+      };
+      if (!res.ok || !data.ok || !data.report) {
+        this.bridgeError.set(data.error ?? 'Probe failed.');
+        this.bridgeProbeReport.set(null);
+        return;
+      }
+      this.bridgeProbeReport.set(data.report);
+      this.showToast(
+        data.report.detectedVariant
+          ? `Detected ${data.report.detectedVariant} API on router`
+          : 'Router scan complete — see endpoint status below'
+      );
+    } catch {
+      this.bridgeError.set('Unable to run router API scan.');
+    } finally {
+      this.bridgeProbing.set(false);
+    }
+  }
+
   async connectZltBridge(routerUrl: string, password: string): Promise<boolean> {
     if (!this.isBrowser) return false;
     this.bridgeConnecting.set(true);
@@ -205,13 +243,18 @@ export class RouterState {
         ok?: boolean;
         connected?: boolean;
         error?: string;
+        report?: RouterProbeReport;
         routerUrl?: string;
       };
+
+      if (data.report) {
+        this.bridgeProbeReport.set(data.report);
+      }
 
       if (!res.ok || !data.ok) {
         this.bridgeConnected.set(false);
         this.bridgeError.set(data.error ?? 'Failed to connect to ZLT X17U router.');
-        this.showToast('Unable to reach ZLT X17U on local network');
+        this.showToast('Router connection check failed — see details');
         return false;
       }
 

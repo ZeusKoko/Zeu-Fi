@@ -2,9 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeZltPasswordHash,
+  extractHtmlHints,
   parseZltTelemetryPayload,
   validateLocalRouterUrl,
 } from './zlt-bridge';
+
+test('extractHtmlHints extracts page title and script URLs', () => {
+  const hints = extractHtmlHints(
+    '<html><head><title>Airtel 5G</title><script src="/js/app.js"></script></head></html>'
+  );
+  assert.equal(hints.title, 'Airtel 5G');
+  assert.deepEqual(hints.scripts, ['/js/app.js']);
+});
 
 test('validateLocalRouterUrl allows private LAN IPs and localhost, rejects public/metadata URLs', () => {
   assert.deepEqual(validateLocalRouterUrl('192.168.1.1'), {

@@ -6,8 +6,11 @@ import type {
   WifiBand,
 } from '../app/logic/router-engine';
 
+export type ZltProtocolVariant = 'http-cgi' | 'reqproc' | 'goform';
+
 export interface ZltTelemetrySnapshot {
   source: 'zlt-live';
+  protocol: ZltProtocolVariant;
   routerUrl: string;
   model: string;
   softwareVersion: string;
@@ -25,6 +28,23 @@ export interface ZltTelemetrySnapshot {
   mobileDataEnabled: boolean;
   monthlyUsedGb: number;
   devices: ConnectedDevice[];
+}
+
+export interface ProbeEndpointResult {
+  path: string;
+  method: 'GET' | 'POST';
+  status: number;
+  ok: boolean;
+  note: string;
+}
+
+export interface RouterProbeReport {
+  routerUrl: string;
+  reachable: boolean;
+  detectedVariant: ZltProtocolVariant | null;
+  pageTitle: string | null;
+  scriptHints: string[];
+  endpoints: ProbeEndpointResult[];
 }
 
 export function validateLocalRouterUrl(rawUrl: string): {ok: true; url: string} | {ok: false; error: string} {
@@ -74,6 +94,18 @@ export function computeZltPasswordHash(nonce: string, password: string): string 
   return digest.toString('base64');
 }
 
+export function extractHtmlHints(html: string): {title: string | null; scripts: string[]} {
+  const titleMatch = /<title[^>]*>([^<]+)<\/title>/i.exec(html);
+  const title = titleMatch ? titleMatch[1].trim() : null;
+  const scripts: string[] = [];
+  const scriptRegex = /<script[^>]+src=["']([^"']+)["']/gi;
+  let match: RegExpExecArray | null;
+  while ((match = scriptRegex.exec(html)) !== null && scripts.length < 8) {
+    scripts.push(match[1]);
+  }
+  return {title, scripts};
+}
+
 function toNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
@@ -113,15 +145,14 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
     .map((entry, idx): ConnectedDevice | null => {
       if (!entry || typeof entry !== 'object') return null;
       const item = entry as Record<string, unknown>;
-      const mac = String(item['mac_addr'] ?? item['mac'] ?? `00:00:00:00:00:0${idx}`);
-      const ip = String(item['ip_addr'] ?? item['ip'] ?? `192.168.1.${100 + idx}`);
-      const hostname = String(item['hostname'] ?? item['dev_name'] ?? `Client ${idx + 1}`);
-      const bandRaw = String(item['wifi_mode'] ?? item['band'] ?? '5G');
+      const mac = String(item['mac_addr'] ?? item['mac'] ?? item['Mac'] ?? `00:00:00:00:00:0${idx}`);
+      const ip = String(item['ip_addr'] ?? item['ip'] ?? item['Ip'] ?? `192.168.1.${100 + idx}`);
+      const hostname = String(item['hostname'] ?? item['dev_name'] ?? item['HostName'] ?? `Client ${idx + 1}`);
+      const bandRaw = String(item['wifi_mode'] ?? item['band'] ?? item['Interface'] ?? '5G');
       const band: WifiBand = bandRaw.includes('2.4') ? '2.4 GHz' : '5 GHz';
 
-      // ZLT often reports throughput in bytes/sec or kbps
-      const rxKbps = toNumber(item['rx_rate'] ?? item['dl_rate'], 0);
-      const txKbps = toNumber(item['tx_rate'] ?? item['ul_rate'], 0);
+      const rxKbps = toNumber(item['rx_rate'] ?? item['dl_rate'] ?? item['DownSpeed'], 0);
+      const txKbps = toNumber(item['tx_rate'] ?? item['ul_rate'] ?? item['UpSpeed'], 0);
 
       return {
         id: `zlt-${mac.toLowerCase().replace(/[^a-z0-9]/g, '') || idx}`,
@@ -132,7 +163,7 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
         band,
         downloadMbps: round1(Math.max(0, rxKbps / 1000)),
         uploadMbps: round1(Math.max(0, txKbps / 1000)),
-        signalStrengthDbm: toNumber(item['rssi'], -58),
+        signalStrengthDbm: toNumber(item['rssi'] ?? item['Signal'], -58),
         connectedSince: String(item['connect_time'] ?? 'Active'),
         sessionDataMb: Math.round(toNumber(item['rx_bytes'], 0) / (1024 * 1024)),
         priority: 'auto',
@@ -144,20 +175,20 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
 
 export function parseZltTelemetryPayload(
   raw: Record<string, unknown>,
-  routerUrl: string
+  routerUrl: string,
+  protocol: ZltProtocolVariant = 'reqproc'
 ): ZltTelemetrySnapshot {
-  // ZLT reports realtime_rx_thrpt / realtime_tx_thrpt in bytes/sec
-  const rxBytesPerSec = toNumber(raw['realtime_rx_thrpt'], 0);
-  const txBytesPerSec = toNumber(raw['realtime_tx_thrpt'], 0);
+  const rxBytesPerSec = toNumber(raw['realtime_rx_thrpt'] ?? raw['rx_thrpt'] ?? raw['dl_speed'], 0);
+  const txBytesPerSec = toNumber(raw['realtime_tx_thrpt'] ?? raw['tx_thrpt'] ?? raw['ul_speed'], 0);
   const downloadMbps = round1((rxBytesPerSec * 8) / 1_000_000);
   const uploadMbps = round1((txBytesPerSec * 8) / 1_000_000);
 
-  const rsrpDbm = toNumber(raw['Z5g_rsrp'] ?? raw['nr_rsrp'] ?? raw['lte_rsrp'], -82);
-  const sinrDb = toNumber(raw['Z5g_sinr'] ?? raw['nr_sinr'] ?? raw['lte_sinr'], 20);
-  const rsrqDb = toNumber(raw['Z5g_rsrq'] ?? raw['nr_rsrq'] ?? raw['lte_rsrq'], -9);
+  const rsrpDbm = toNumber(raw['Z5g_rsrp'] ?? raw['nr_rsrp'] ?? raw['rsrp'] ?? raw['lte_rsrp'], -82);
+  const sinrDb = toNumber(raw['Z5g_sinr'] ?? raw['nr_sinr'] ?? raw['sinr'] ?? raw['lte_sinr'], 20);
+  const rsrqDb = toNumber(raw['Z5g_rsrq'] ?? raw['nr_rsrq'] ?? raw['rsrq'] ?? raw['lte_rsrq'], -9);
 
   const netType = String(raw['network_type'] ?? 'NR5G');
-  const nrBand = String(raw['nr5g_action_band'] ?? 'n78 (Sub-6 NR)');
+  const nrBand = String(raw['nr5g_action_band'] ?? raw['band'] ?? 'n78 (Sub-6 NR)');
   const modeRaw = String(raw['net_select'] ?? '5G_AUTO');
   const networkMode: NetworkMode =
     modeRaw.includes('4G') || netType === 'LTE'
@@ -166,13 +197,13 @@ export function parseZltTelemetryPayload(
       ? '5G Only'
       : '5G Auto';
 
-  const batteryRaw = raw['battery_pers'];
+  const batteryRaw = raw['battery_pers'] ?? raw['battery_level'];
   const batteryPercent =
     batteryRaw !== undefined && batteryRaw !== '' && batteryRaw !== null
       ? Math.min(100, Math.max(0, Math.round(toNumber(batteryRaw, 0))))
       : null;
 
-  const chargingRaw = raw['battery_charging'];
+  const chargingRaw = raw['battery_charging'] ?? raw['charging'];
   const batteryCharging =
     chargingRaw !== undefined && chargingRaw !== '' && chargingRaw !== null
       ? chargingRaw === '1' || chargingRaw === 1 || chargingRaw === true
@@ -182,13 +213,14 @@ export function parseZltTelemetryPayload(
     toNumber(raw['monthly_rx_bytes'], 0) + toNumber(raw['monthly_tx_bytes'], 0);
   const monthlyUsedGb = round1(monthlyBytes / (1024 * 1024 * 1024));
 
-  const devices = parseZltStationList(raw['station_list'] ?? raw['sta_list']);
+  const devices = parseZltStationList(raw['station_list'] ?? raw['sta_list'] ?? raw['clients']);
 
   return {
     source: 'zlt-live',
+    protocol,
     routerUrl,
-    model: String(raw['hardware_version'] ?? raw['device_name'] ?? 'ZLT X17U'),
-    softwareVersion: String(raw['wa_inner_version'] ?? raw['cr_version'] ?? '4.1.25'),
+    model: String(raw['hardware_version'] ?? raw['device_name'] ?? raw['model'] ?? 'ZLT X17U'),
+    softwareVersion: String(raw['wa_inner_version'] ?? raw['cr_version'] ?? raw['sw_version'] ?? '4.1.25'),
     downloadMbps,
     uploadMbps,
     rsrpDbm,
@@ -198,7 +230,7 @@ export function parseZltTelemetryPayload(
     networkMode,
     batteryPercent,
     batteryCharging,
-    ssid: String(raw['SSID1'] ?? 'Airtel_5G_Home'),
+    ssid: String(raw['SSID1'] ?? raw['ssid'] ?? 'Airtel_5G_Home'),
     wifiEnabled: String(raw['RadioOff'] ?? '0') !== '1',
     mobileDataEnabled: String(raw['ppp_status'] ?? 'ppp_connected') !== 'ppp_disconnected',
     monthlyUsedGb,
@@ -207,16 +239,29 @@ export function parseZltTelemetryPayload(
 }
 
 export class ZltBridgeClient {
-  private routerUrl: string | null = process.env['ZLT_ROUTER_URL'] ?? null;
+  private routerUrl: string | null = (() => {
+    const raw = process.env['ZLT_ROUTER_URL'];
+    if (!raw) return null;
+    const check = validateLocalRouterUrl(raw);
+    return check.ok ? check.url : null;
+  })();
   private password: string = process.env['ZLT_ROUTER_PASSWORD'] ?? '';
   private sessionCookie = '';
+  private sessionId = '';
+  private protocol: ZltProtocolVariant | null = null;
   private connected = false;
   private lastError: string | null = null;
 
-  getStatus(): {connected: boolean; routerUrl: string | null; lastError: string | null} {
+  getStatus(): {
+    connected: boolean;
+    routerUrl: string | null;
+    protocol: ZltProtocolVariant | null;
+    lastError: string | null;
+  } {
     return {
       connected: this.connected,
       routerUrl: this.routerUrl,
+      protocol: this.protocol,
       lastError: this.lastError,
     };
   }
@@ -224,10 +269,115 @@ export class ZltBridgeClient {
   disconnect(): void {
     this.connected = false;
     this.sessionCookie = '';
+    this.sessionId = '';
+    this.protocol = null;
     this.lastError = null;
   }
 
-  async connect(routerUrl: string, password: string): Promise<{ok: boolean; error?: string}> {
+  async probe(routerUrl: string): Promise<{ok: boolean; report?: RouterProbeReport; error?: string}> {
+    const validated = validateLocalRouterUrl(routerUrl);
+    if (!validated.ok) {
+      return {ok: false, error: validated.error};
+    }
+    const baseUrl = validated.url;
+
+    const report: RouterProbeReport = {
+      routerUrl: baseUrl,
+      reachable: false,
+      detectedVariant: null,
+      pageTitle: null,
+      scriptHints: [],
+      endpoints: [],
+    };
+
+    try {
+      const rootRes = await fetch(`${baseUrl}/`, {
+        signal: AbortSignal.timeout(3500),
+      });
+      report.reachable = true;
+      const html = await rootRes.text();
+      const hints = extractHtmlHints(html);
+      report.pageTitle = hints.title;
+      report.scriptHints = hints.scripts;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Host unreachable';
+      return {
+        ok: false,
+        error: `Cannot reach ${baseUrl} (${msg}). Ensure this server is running on the same Wi-Fi/LAN as your router.`,
+      };
+    }
+
+    const candidates: {
+      path: string;
+      method: 'GET' | 'POST';
+      variant?: ZltProtocolVariant;
+      body?: string;
+      headers?: Record<string, string>;
+    }[] = [
+      {
+        path: '/cgi-bin/http.cgi',
+        method: 'POST',
+        variant: 'http-cgi',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({method: 'GET', cmd: 0}),
+      },
+      {
+        path: '/reqproc/proc_get?isTest=false&cmd=loginfo',
+        method: 'GET',
+        variant: 'reqproc',
+      },
+      {
+        path: '/goform/goform_get_cmd_process?isTest=false&cmd=modem_main_state',
+        method: 'GET',
+        variant: 'goform',
+      },
+      {path: '/cgi-bin/lua.cgi', method: 'GET'},
+      {path: '/ubus', method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'},
+      {path: '/api/system/deviceinfo', method: 'GET'},
+    ];
+
+    for (const c of candidates) {
+      try {
+        const res = await fetch(`${baseUrl}${c.path}`, {
+          method: c.method,
+          headers: {
+            Referer: `${baseUrl}/index.html`,
+            ...(c.headers ?? {}),
+          },
+          body: c.body,
+          signal: AbortSignal.timeout(2500),
+        });
+        const isAvailable = res.status !== 404;
+        report.endpoints.push({
+          path: c.path.split('?')[0],
+          method: c.method,
+          status: res.status,
+          ok: isAvailable,
+          note:
+            res.status === 200
+              ? 'Endpoint active (200 OK)'
+              : res.status === 401 || res.status === 403
+              ? 'Requires auth session'
+              : `HTTP ${res.status}`,
+        });
+        if (isAvailable && c.variant && !report.detectedVariant) {
+          report.detectedVariant = c.variant;
+        }
+      } catch {
+        report.endpoints.push({
+          path: c.path.split('?')[0],
+          method: c.method,
+          status: 0,
+          ok: false,
+          note: 'No response / timeout',
+        });
+      }
+    }
+
+    return {ok: true, report};
+  }
+
+  async connect(routerUrl: string, password: string): Promise<{ok: boolean; error?: string; report?: RouterProbeReport}> {
     const validated = validateLocalRouterUrl(routerUrl);
     if (!validated.ok) {
       this.lastError = validated.error;
@@ -238,34 +388,90 @@ export class ZltBridgeClient {
     this.routerUrl = validated.url;
     this.password = password;
 
+    // First probe which firmware API variant this ZLT X17U uses
+    const probeResult = await this.probe(this.routerUrl);
+    if (!probeResult.ok || !probeResult.report) {
+      this.connected = false;
+      this.lastError = probeResult.error ?? 'Unable to reach router.';
+      return {ok: false, error: this.lastError};
+    }
+
+    const report = probeResult.report;
+    const variant = report.detectedVariant;
+
+    if (!variant) {
+      this.connected = false;
+      const activeNonStandard = report.endpoints
+        .filter((e) => e.ok)
+        .map((e) => `${e.path} (${e.status})`)
+        .join(', ');
+      this.lastError = activeNonStandard
+        ? `Reached ${this.routerUrl}, but Airtel firmware 4.1.25 uses a different API path (${activeNonStandard}). Check DevTools → Network on your 192.168.1.1 tab to see the exact API request.`
+        : `Reached ${this.routerUrl} ("${report.pageTitle ?? 'Router Admin'}"), but /cgi-bin/http.cgi, /reqproc/proc_get, and /goform all returned 404. Check DevTools → Network on your 192.168.1.1 tab to inspect the exact API URL used by firmware 4.1.25.`;
+      return {ok: false, error: this.lastError, report};
+    }
+
+    this.protocol = variant;
+
     try {
-      // Step 1: Fetch login nonce / random_login token from ZLT router
+      if (variant === 'http-cgi') {
+        const loginPayload = {
+          method: 'POST',
+          cmd: 100,
+          username: 'admin',
+          password,
+        };
+        const loginRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Referer: `${this.routerUrl}/index.html`,
+          },
+          body: JSON.stringify(loginPayload),
+          signal: AbortSignal.timeout(4000),
+        });
+        const setCookie = loginRes.headers.get('set-cookie');
+        if (setCookie) this.sessionCookie = setCookie.split(';')[0];
+        const json = (await loginRes.json()) as Record<string, unknown>;
+        if (json['sessionId']) {
+          this.sessionId = String(json['sessionId']);
+        }
+        if (json['success'] === false || json['retcode'] === -1 || json['result'] === 'failure') {
+          this.connected = false;
+          this.lastError = 'Router rejected admin password via /cgi-bin/http.cgi.';
+          return {ok: false, error: this.lastError, report};
+        }
+        this.connected = true;
+        this.lastError = null;
+        return {ok: true, report};
+      }
+
+      // 'reqproc' or 'goform'
+      const getPath =
+        variant === 'goform' ? '/goform/goform_get_cmd_process' : '/reqproc/proc_get';
+      const postPath =
+        variant === 'goform' ? '/goform/goform_set_cmd_process' : '/reqproc/proc_post';
+
       const nonceRes = await fetch(
-        `${this.routerUrl}/reqproc/proc_get?isTest=false&cmd=loginfo,random_login`,
+        `${this.routerUrl}${getPath}?isTest=false&cmd=loginfo,random_login`,
         {
           headers: {Referer: `${this.routerUrl}/index.html`},
           signal: AbortSignal.timeout(4000),
         }
       );
-
-      if (!nonceRes.ok) {
-        throw new Error(`Router responded with HTTP ${nonceRes.status}`);
-      }
-
       const nonceData = (await nonceRes.json()) as Record<string, unknown>;
       const nonce = String(nonceData['random_login'] ?? '');
       const hashedPassword = nonce
         ? computeZltPasswordHash(nonce, password)
         : Buffer.from(password).toString('base64');
 
-      // Step 2: Submit LOGIN command to /reqproc/proc_post
       const body = new URLSearchParams({
         isTest: 'false',
         goformId: 'LOGIN',
         password: hashedPassword,
       });
 
-      const loginRes = await fetch(`${this.routerUrl}/reqproc/proc_post`, {
+      const loginRes = await fetch(`${this.routerUrl}${postPath}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -285,50 +491,72 @@ export class ZltBridgeClient {
       if (result === 'failure' || result === '3' || result === '2') {
         this.connected = false;
         this.lastError = 'Router rejected admin password.';
-        return {ok: false, error: this.lastError};
+        return {ok: false, error: this.lastError, report};
       }
 
       this.connected = true;
       this.lastError = null;
-      return {ok: true};
+      return {ok: true, report};
     } catch (err) {
       this.connected = false;
-      const msg = err instanceof Error ? err.message : 'Unable to reach ZLT X17U router';
-      this.lastError = `Cannot reach ${this.routerUrl} (${msg}). Ensure this server is running on the same Wi-Fi/LAN as your ZLT X17U.`;
-      return {ok: false, error: this.lastError};
+      const msg = err instanceof Error ? err.message : 'Login handshake failed';
+      this.lastError = `Detected ${variant} at ${this.routerUrl}, but login failed (${msg}).`;
+      return {ok: false, error: this.lastError, report};
     }
   }
 
   async fetchTelemetry(): Promise<{ok: true; data: ZltTelemetrySnapshot} | {ok: false; error: string}> {
-    if (!this.connected || !this.routerUrl) {
+    if (!this.connected || !this.routerUrl || !this.protocol) {
       return {ok: false, error: 'ZLT X17U bridge is not connected.'};
     }
 
-    const cmds = [
-      'device_name',
-      'wa_inner_version',
-      'realtime_rx_thrpt',
-      'realtime_tx_thrpt',
-      'Z5g_rsrp',
-      'Z5g_sinr',
-      'Z5g_rsrq',
-      'lte_rsrp',
-      'nr5g_action_band',
-      'network_type',
-      'net_select',
-      'battery_pers',
-      'battery_charging',
-      'SSID1',
-      'RadioOff',
-      'ppp_status',
-      'monthly_rx_bytes',
-      'monthly_tx_bytes',
-      'station_list',
-    ].join(',');
-
     try {
+      if (this.protocol === 'http-cgi') {
+        const res = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Referer: `${this.routerUrl}/index.html`,
+            ...(this.sessionCookie ? {Cookie: this.sessionCookie} : {}),
+          },
+          body: JSON.stringify({
+            method: 'GET',
+            cmd: 1,
+            ...(this.sessionId ? {sessionId: this.sessionId} : {}),
+          }),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const raw = (await res.json()) as Record<string, unknown>;
+        return {ok: true, data: parseZltTelemetryPayload(raw, this.routerUrl, 'http-cgi')};
+      }
+
+      const getPath =
+        this.protocol === 'goform' ? '/goform/goform_get_cmd_process' : '/reqproc/proc_get';
+      const cmds = [
+        'device_name',
+        'wa_inner_version',
+        'realtime_rx_thrpt',
+        'realtime_tx_thrpt',
+        'Z5g_rsrp',
+        'Z5g_sinr',
+        'Z5g_rsrq',
+        'lte_rsrp',
+        'nr5g_action_band',
+        'network_type',
+        'net_select',
+        'battery_pers',
+        'battery_charging',
+        'SSID1',
+        'RadioOff',
+        'ppp_status',
+        'monthly_rx_bytes',
+        'monthly_tx_bytes',
+        'station_list',
+      ].join(',');
+
       const res = await fetch(
-        `${this.routerUrl}/reqproc/proc_get?isTest=false&cmd=${encodeURIComponent(cmds)}&multi_data=1`,
+        `${this.routerUrl}${getPath}?isTest=false&cmd=${encodeURIComponent(cmds)}&multi_data=1`,
         {
           headers: {
             Referer: `${this.routerUrl}/index.html`,
@@ -343,7 +571,7 @@ export class ZltBridgeClient {
       }
 
       const raw = (await res.json()) as Record<string, unknown>;
-      return {ok: true, data: parseZltTelemetryPayload(raw, this.routerUrl)};
+      return {ok: true, data: parseZltTelemetryPayload(raw, this.routerUrl, this.protocol)};
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Telemetry poll failed';
       this.lastError = msg;
@@ -355,18 +583,40 @@ export class ZltBridgeClient {
     goformId: string,
     params: Record<string, string>
   ): Promise<{ok: boolean; error?: string}> {
-    if (!this.connected || !this.routerUrl) {
+    if (!this.connected || !this.routerUrl || !this.protocol) {
       return {ok: false, error: 'ZLT X17U bridge is not connected.'};
     }
 
     try {
+      if (this.protocol === 'http-cgi') {
+        const res = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Referer: `${this.routerUrl}/index.html`,
+            ...(this.sessionCookie ? {Cookie: this.sessionCookie} : {}),
+          },
+          body: JSON.stringify({
+            method: 'POST',
+            goformId,
+            ...params,
+            ...(this.sessionId ? {sessionId: this.sessionId} : {}),
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return {ok: true};
+      }
+
+      const postPath =
+        this.protocol === 'goform' ? '/goform/goform_set_cmd_process' : '/reqproc/proc_post';
       const body = new URLSearchParams({
         isTest: 'false',
         goformId,
         ...params,
       });
 
-      const res = await fetch(`${this.routerUrl}/reqproc/proc_post`, {
+      const res = await fetch(`${this.routerUrl}${postPath}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',

@@ -146,7 +146,7 @@ import {
         </div>
 
         <div class="mt-4 grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
-          <div class="sm:col-span-5">
+          <div class="sm:col-span-4">
             <label for="zlt-url-input" class="block text-xs font-medium text-[#57524A] mb-1.5">
               Router Gateway IP / URL
             </label>
@@ -172,12 +172,22 @@ import {
             />
           </div>
 
-          <div class="sm:col-span-3 flex items-center gap-2">
+          <div class="sm:col-span-4 flex items-center gap-2">
+            <button
+              type="button"
+              (click)="probeZlt()"
+              [disabled]="state.bridgeProbing() || state.bridgeConnecting()"
+              class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#E6DEC6] bg-[#FFFCE1] hover:bg-[#FFDDB0]/60 text-xs font-semibold text-[#1F1D1A] whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">radar</mat-icon>
+              <span>{{ state.bridgeProbing() ? 'Scanning...' : 'Scan API' }}</span>
+            </button>
+
             @if (state.bridgeConnected()) {
               <button
                 type="button"
                 (click)="state.disconnectZltBridge()"
-                class="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E6DEC6] bg-[#FFDDB0] hover:bg-[#FFBE91] text-xs font-semibold text-[#1F1D1A] cursor-pointer transition-colors"
+                class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E6DEC6] bg-[#FFDDB0] hover:bg-[#FFBE91] text-xs font-semibold text-[#1F1D1A] whitespace-nowrap cursor-pointer transition-colors"
               >
                 <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">link_off</mat-icon>
                 <span>Disconnect</span>
@@ -186,8 +196,8 @@ import {
               <button
                 type="button"
                 (click)="connectZlt()"
-                [disabled]="state.bridgeConnecting()"
-                class="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1F1D1A] hover:bg-[#35312C] text-xs font-semibold text-[#FFFCE1] cursor-pointer transition-colors disabled:opacity-50"
+                [disabled]="state.bridgeConnecting() || state.bridgeProbing()"
+                class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1F1D1A] hover:bg-[#35312C] text-xs font-semibold text-[#FFFCE1] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50"
               >
                 <mat-icon class="!text-[16px] !w-[16px] !h-[16px]">link</mat-icon>
                 <span>{{ state.bridgeConnecting() ? 'Connecting...' : 'Connect Live Router' }}</span>
@@ -200,6 +210,43 @@ import {
           <p class="mt-3 text-xs text-[#9E2A1C]">
             {{ err }}
           </p>
+        }
+
+        @if (state.bridgeProbeReport(); as report) {
+          <div class="mt-4 pt-4 border-t border-[#E6DEC6] text-xs space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-semibold text-[#1F1D1A]">
+                Router Scan: {{ report.routerUrl }}
+                @if (report.pageTitle) {
+                  <span class="font-normal text-[#57524A]"> · "{{ report.pageTitle }}"</span>
+                }
+              </span>
+              <span class="font-mono text-[#57524A]">
+                {{ report.detectedVariant ? 'Matched: ' + report.detectedVariant : 'No standard ZLT endpoint matched' }}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              @for (ep of report.endpoints; track ep.path) {
+                <div class="px-3 py-2 rounded-lg bg-[#FFFCE1] border border-[#E6DEC6] flex items-center justify-between gap-2 font-mono">
+                  <span class="truncate text-[#1F1D1A]">{{ ep.path }}</span>
+                  <span
+                    class="shrink-0 font-semibold"
+                    [class.text-[#0C3B5E]]="ep.ok"
+                    [class.text-[#766F64]]="!ep.ok"
+                  >
+                    {{ ep.status || 'ERR' }}
+                  </span>
+                </div>
+              }
+            </div>
+
+            @if (report.scriptHints.length > 0) {
+              <p class="text-[#57524A] font-mono truncate">
+                Web UI scripts: {{ report.scriptHints.join(', ') }}
+              </p>
+            }
+          </div>
         }
       </section>
 
@@ -522,6 +569,10 @@ export class SettingsPanel {
       this.bridgeUrlControl.value,
       this.bridgePasswordControl.value
     );
+  }
+
+  probeZlt(): void {
+    void this.state.probeZltRouter(this.bridgeUrlControl.value);
   }
 
   onSave(): void {
