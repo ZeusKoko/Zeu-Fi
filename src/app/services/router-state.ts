@@ -289,12 +289,24 @@ export class RouterState {
   private async pollZltTelemetry(): Promise<void> {
     try {
       const res = await fetch('/api/zlt/telemetry');
-      if (!res.ok) return;
-      const payload = (await res.json()) as {
+      const payload = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        connected?: boolean;
+        error?: string;
         telemetry?: ZltTelemetrySnapshot;
       };
-      if (!payload.ok || !payload.telemetry) return;
+      if (!res.ok || !payload.ok || !payload.telemetry) {
+        if (payload.connected === false && this.bridgeConnected()) {
+          this.bridgeConnected.set(false);
+          this.bridgeLiveDownloadMbps.set(null);
+          this.bridgeLiveUploadMbps.set(null);
+          this.bridgeError.set(
+            payload.error ?? 'Router session expired. Reconnect to resume live telemetry.'
+          );
+          this.showToast('Live router session expired — reconnect to resume');
+        }
+        return;
+      }
 
       const t = payload.telemetry;
       this.bridgeLiveDownloadMbps.set(t.downloadMbps);

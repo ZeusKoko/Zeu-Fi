@@ -106,7 +106,11 @@ app.get('/api/zlt/telemetry', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const result = await zltBridge.fetchTelemetry();
   if (!result.ok) {
-    res.status(502).json({ok: false, error: result.error});
+    res.status(502).json({
+      ok: false,
+      error: result.error,
+      connected: zltBridge.getStatus().connected,
+    });
     return;
   }
   res.json({ok: true, telemetry: result.data});

@@ -4,8 +4,10 @@ import {
   analyzeZltScriptBundle,
   computeZltPasswordHash,
   extractHtmlHints,
+  extractViteChunkUrls,
   hashPasswordForMode,
   isHttpCgiAuthFailure,
+  mergeHttpCgiChunk,
   parseZltTelemetryPayload,
   sanitizeManualSessionId,
   validateLocalRouterUrl,
@@ -163,3 +165,85 @@ test('parseZltTelemetryPayload maps ZLT X17U proc_get and http.cgi nested data f
   assert.equal(cgiParsed.rsrpDbm, -78);
   assert.equal(cgiParsed.batteryPercent, 92);
 });
+
+test('analyzeZltScriptBundle discovers UUID statusCmds across statement/brace boundaries and maps actionCmds', () => {
+  const realStyleBundle = `
+    g = () => {
+      Request.request_get("3830c61a-620d-47da-ae47-33d8401401c4").then(e => {
+        let r = { username: u.username, passwd: sha256.exports.sha256((null == e ? void 0 : e.token) + u.password), token: e.token, sessionId: "" };
+        Request.request_post("d2aa9843-494b-4947-9621-a46ec652ecd9", r).then(e => {
+          sessionStorage.setItem("sessionId", e.sessionId),
+          await Promise.all([
+            Request.request_get("aaaa1111-0000-4000-8000-000000000001"),
+            Request.request_get("bbbb2222-0000-4000-8000-000000000002")
+          ]);
+        });
+      });
+    };
+    const fetchSignal = async () => {
+      const res = await Request.request_get("cccc3333-0000-4000-8000-000000000003");
+      if (res.success) { state.rsrp = res.data.nr_rsrp; state.sinr = res.data.nr_sinr; }
+    };
+    const fetchClients = async () => {
+      const res = await Request.request_get("dddd4444-0000-4000-8000-000000000004");
+      if (res.success) { state.dhcpList = res.data; }
+    };
+    const fetchBattery = async () => {
+      const res = await Request.request_get("eeee5555-0000-4000-8000-000000000005");
+      if (res.success) { state.battery = res.data.batteryPercent; }
+    };
+    const rebootDevice = () => Request.request_post("ffff6666-0000-4000-8000-000000000006", {});
+    const saveWifiConfig = (cfg) => Request.request_post("77778888-0000-4000-8000-000000000007", { ssid: cfg.ssid });
+  `;
+
+  const analysis = analyzeZltScriptBundle(realStyleBundle, '/assets/index.8746195b.js');
+  assert.equal(analysis.statusCmds.includes('aaaa1111-0000-4000-8000-000000000001'), true);
+  assert.equal(analysis.statusCmds.includes('bbbb2222-0000-4000-8000-000000000002'), true);
+  assert.equal(analysis.statusCmds.includes('cccc3333-0000-4000-8000-000000000003'), true);
+  assert.equal(analysis.statusCmds.includes('dddd4444-0000-4000-8000-000000000004'), true);
+  assert.equal(analysis.statusCmds.includes('eeee5555-0000-4000-8000-000000000005'), true);
+  assert.equal(analysis.statusCmds.includes('d2aa9843-494b-4947-9621-a46ec652ecd9'), false);
+  assert.equal(analysis.actionCmds['REBOOT_DEVICE'], 'ffff6666-0000-4000-8000-000000000006');
+  assert.equal(analysis.actionCmds['SET_WIFI_INFO'], '77778888-0000-4000-8000-000000000007');
+});
+
+test('mergeHttpCgiChunk merges array device responses and nested sub-objects for parseZltTelemetryPayload', () => {
+  const merged: Record<string, unknown> = {};
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    data: {
+      nrInfo: {nrRsrp: -75, nrSinr: 26, nrBand: 'n78'},
+      wanInfo: {dlMbps: 14.5, ulMbps: 5.2},
+      batteryInfo: {batteryPercent: 95, isCharging: false},
+    },
+  });
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    data: [
+      {hostName: 'Pixel-9', ipAddr: '192.168.1.120', macAddr: '11:22:33:44:55:66', wifiBand: '5G'},
+    ],
+  });
+
+  const snapshot = parseZltTelemetryPayload(merged, 'http://192.168.1.1', 'http-cgi');
+  assert.equal(snapshot.rsrpDbm, -75);
+  assert.equal(snapshot.sinrDb, 26);
+  assert.equal(snapshot.downloadMbps, 14.5);
+  assert.equal(snapshot.uploadMbps, 5.2);
+  assert.equal(snapshot.batteryPercent, 95);
+  assert.equal(snapshot.batteryCharging, false);
+  assert.equal(snapshot.devices.length, 1);
+  assert.equal(snapshot.devices[0].name, 'Pixel-9');
+  assert.equal(snapshot.devices[0].macAddress, '11:22:33:44:55:66');
+});
+
+test('extractViteChunkUrls filters vendor chunks and prioritizes telemetry/status chunks', () => {
+  const sampleJs = `
+    const deps = ["assets/vue-vendor.a1b2c3d4.js", "assets/echarts.11223344.js", "assets/HomeStatus.99aabbcc.js", "./WifiSettings.deadbeef.js", "assets/About.12345678.js"];
+  `;
+  const urls = extractViteChunkUrls(sampleJs, '/assets/index.8746195b.js', 'http://192.168.1.1');
+  assert.equal(urls.some((u) => u.includes('vue-vendor')), false);
+  assert.equal(urls.some((u) => u.includes('echarts')), false);
+  assert.equal(urls.includes('http://192.168.1.1/assets/HomeStatus.99aabbcc.js'), true);
+  assert.equal(urls.includes('http://192.168.1.1/assets/WifiSettings.deadbeef.js'), true);
+});
+
