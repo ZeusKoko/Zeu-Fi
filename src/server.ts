@@ -79,11 +79,12 @@ app.post('/api/zlt/probe', async (req, res) => {
 });
 
 app.post('/api/zlt/connect', async (req, res) => {
-  const body = (req.body ?? {}) as {routerUrl?: unknown; password?: unknown};
+  const body = (req.body ?? {}) as {routerUrl?: unknown; password?: unknown; sessionId?: unknown};
   const routerUrl = typeof body.routerUrl === 'string' ? body.routerUrl : '';
   const password = typeof body.password === 'string' ? body.password : '';
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
 
-  const result = await zltBridge.connect(routerUrl, password);
+  const result = await zltBridge.connect(routerUrl, password, sessionId);
   if (!result.ok) {
     res.status(400).json({
       ok: false,

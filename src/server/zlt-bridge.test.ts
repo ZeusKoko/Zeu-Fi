@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  analyzeZltScriptBundle,
   computeZltPasswordHash,
   extractHtmlHints,
+  hashPasswordForMode,
+  isHttpCgiAuthFailure,
   parseZltTelemetryPayload,
   validateLocalRouterUrl,
 } from './zlt-bridge';
@@ -39,7 +42,30 @@ test('computeZltPasswordHash produces deterministic base64 sha256 output', () =>
   assert.equal(hash1.length, 44);
 });
 
-test('parseZltTelemetryPayload maps ZLT X17U proc_get fields accurately', () => {
+test('analyzeZltScriptBundle extracts login cmd, password field, hash mode, and status cmds', () => {
+  const sampleJs = `
+    function doLogin(u,p){return api("/cgi-bin/http.cgi",{method:"POST",cmd:101,username:u,passwd:md5(p),language:"EN"})}
+    function getSignal(){return api("/cgi-bin/http.cgi",{method:"GET",cmd:105,rsrp:true,sinr:true})}
+    function getStations(){return api("/cgi-bin/http.cgi",{method:"GET",cmd:108,station:true})}
+  `;
+  const analysis = analyzeZltScriptBundle(sampleJs, '/assets/index.8746195b.js');
+  assert.equal(analysis.loginCmd, 101);
+  assert.equal(analysis.passwordField, 'passwd');
+  assert.equal(analysis.hashMode, 'md5');
+  assert.equal(analysis.includesLanguage, true);
+  assert.deepEqual(analysis.statusCmds, [105, 108]);
+  assert.equal(hashPasswordForMode('test', 'md5').length, 32);
+  assert.equal(hashPasswordForMode('test', 'sha256').length, 64);
+});
+
+test('isHttpCgiAuthFailure identifies success=false, failure result, and non-zero retcodes', () => {
+  assert.equal(isHttpCgiAuthFailure({success: false}), true);
+  assert.equal(isHttpCgiAuthFailure({retcode: -1}), true);
+  assert.equal(isHttpCgiAuthFailure({code: '1001'}), true);
+  assert.equal(isHttpCgiAuthFailure({success: true, retcode: 0, sessionId: 'abc'}), false);
+});
+
+test('parseZltTelemetryPayload maps ZLT X17U proc_get and http.cgi nested data fields accurately', () => {
   const parsed = parseZltTelemetryPayload(
     {
       device_name: 'ZLT X17U',
@@ -79,4 +105,23 @@ test('parseZltTelemetryPayload maps ZLT X17U proc_get fields accurately', () => 
   assert.equal(parsed.devices.length, 1);
   assert.equal(parsed.devices[0].category, 'laptop');
   assert.equal(parsed.devices[0].downloadMbps, 6.2);
+
+  // Nested http.cgi envelope test
+  const cgiParsed = parseZltTelemetryPayload(
+    {
+      success: true,
+      data: {
+        deviceName: 'ZLT X17U',
+        swVersion: '4.1.25',
+        rsrp: -78,
+        sinr: 24,
+        battery: 92,
+      },
+    },
+    'http://192.168.1.1',
+    'http-cgi'
+  );
+  assert.equal(cgiParsed.protocol, 'http-cgi');
+  assert.equal(cgiParsed.rsrpDbm, -78);
+  assert.equal(cgiParsed.batteryPercent, 92);
 });

@@ -206,8 +206,36 @@ import {
           </div>
         </div>
 
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            (click)="showSessionField.set(!showSessionField())"
+            class="inline-flex items-center gap-1 text-xs font-medium text-[#57524A] hover:text-[#1F1D1A] cursor-pointer"
+          >
+            <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">
+              {{ showSessionField() ? 'expand_less' : 'key' }}
+            </mat-icon>
+            <span>{{ showSessionField() ? 'Hide Session ID input' : 'Have an active 192.168.1.1 Session ID? Paste it here' }}</span>
+          </button>
+        </div>
+
+        @if (showSessionField()) {
+          <div class="mt-2.5">
+            <label for="zlt-session-input" class="block text-xs font-medium text-[#57524A] mb-1">
+              Browser Session ID (optional — bypasses password hash differences)
+            </label>
+            <input
+              id="zlt-session-input"
+              type="text"
+              [formControl]="bridgeSessionControl"
+              placeholder="Paste sessionId from 192.168.1.1 → DevTools → Network → http.cgi"
+              class="w-full px-3.5 py-2 rounded-xl border border-[#E6DEC6] bg-[#FFFCE1] text-xs font-mono text-[#1F1D1A] focus:outline-none focus:border-[#1F1D1A]"
+            />
+          </div>
+        }
+
         @if (state.bridgeError(); as err) {
-          <p class="mt-3 text-xs text-[#9E2A1C]">
+          <p class="mt-3 text-xs text-[#9E2A1C] break-words">
             {{ err }}
           </p>
         }
@@ -245,6 +273,26 @@ import {
               <p class="text-[#57524A] font-mono truncate">
                 Web UI scripts: {{ report.scriptHints.join(', ') }}
               </p>
+            }
+
+            @if (report.httpCgiSample) {
+              <p class="text-[#57524A] font-mono break-all">
+                http.cgi probe reply: {{ report.httpCgiSample }}
+              </p>
+            }
+
+            @if (report.scriptAnalysis; as sa) {
+              <p class="text-[#57524A] font-mono break-all">
+                Detected auth schema: cmd={{ sa.loginCmd ?? 'unknown' }}, field={{ sa.passwordField ?? 'unknown' }}, hash={{ sa.hashMode ?? 'plain' }}
+                @if (sa.statusCmds.length > 0) {
+                  <span> · statusCmds=[{{ sa.statusCmds.join(', ') }}]</span>
+                }
+              </p>
+              @if (sa.snippets.length > 0) {
+                <p class="text-[#766F64] font-mono break-all text-[11px]">
+                  Script hint: {{ sa.snippets[0] }}
+                </p>
+              }
             }
           </div>
         }
@@ -522,12 +570,14 @@ export class SettingsPanel {
   readonly state = inject(RouterState);
 
   readonly showWifiPassword = signal(false);
+  readonly showSessionField = signal(false);
   readonly confirmReset = signal(false);
   readonly confirmReboot = signal(false);
   readonly errors = signal<SettingsValidationErrors>({});
 
   readonly bridgeUrlControl = new FormControl('http://192.168.1.1', {nonNullable: true});
   readonly bridgePasswordControl = new FormControl('', {nonNullable: true});
+  readonly bridgeSessionControl = new FormControl('', {nonNullable: true});
 
   readonly bandModes: WifiBandMode[] = ['Dual-Band', '5 GHz Only', '2.4 GHz Only'];
   readonly networkModes: NetworkMode[] = ['5G Auto', '5G Only', '4G LTE'];
@@ -567,7 +617,8 @@ export class SettingsPanel {
   connectZlt(): void {
     void this.state.connectZltBridge(
       this.bridgeUrlControl.value,
-      this.bridgePasswordControl.value
+      this.bridgePasswordControl.value,
+      this.bridgeSessionControl.value
     );
   }
 

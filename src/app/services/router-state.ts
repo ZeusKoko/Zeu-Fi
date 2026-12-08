@@ -226,7 +226,7 @@ export class RouterState {
     }
   }
 
-  async connectZltBridge(routerUrl: string, password: string): Promise<boolean> {
+  async connectZltBridge(routerUrl: string, password: string, sessionId = ''): Promise<boolean> {
     if (!this.isBrowser) return false;
     this.bridgeConnecting.set(true);
     this.bridgeError.set(null);
@@ -237,7 +237,7 @@ export class RouterState {
       const res = await fetch('/api/zlt/connect', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({routerUrl, password}),
+        body: JSON.stringify({routerUrl, password, sessionId}),
       });
       const data = (await res.json()) as {
         ok?: boolean;
