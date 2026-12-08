@@ -7,6 +7,7 @@ import {
   hashPasswordForMode,
   isHttpCgiAuthFailure,
   parseZltTelemetryPayload,
+  sanitizeManualSessionId,
   validateLocalRouterUrl,
 } from './zlt-bridge';
 
@@ -62,28 +63,37 @@ test('analyzeZltScriptBundle ignores Axios vendor boilerplate and extracts real 
   assert.equal(hashPasswordForMode('test', 'sha256').length, 64);
 });
 
-test('analyzeZltScriptBundle extracts ZLT X17U 4.1.25 UUID pre-login token call and salted sha256 loginCmd', () => {
+test('analyzeZltScriptBundle extracts Request.request_get and Request.request_post UUID login calls', () => {
   const firmwareJs = `
-    const req = ({cmd: e, method: t, ...n}) => axios.post("/cgi-bin/http.cgi", {cmd: e, method: t, sessionId: sessionStorage.getItem("sessionId") || "", ...n});
-    async function login(u) {
-      api({cmd: 1, method: "GET", sessionId: "a1b2c31a-620d-47da-ae47-33d8401401c4"}).then(e => {
+    const Request = {
+      request_get: (cmd, data) => request.post("", {cmd, method: "GET", sessionId: sessionStorage.getItem("sessionId") || "", ...data}),
+      request_post: (cmd, data) => request.post("", {cmd, method: "POST", sessionId: sessionStorage.getItem("sessionId") || "", ...data})
+    };
+    g = () => {
+      Request.request_get("3830c61a-620d-47da-ae47-33d8401401c4").then(e => {
         (() => { const e = md5(Math.random().toString()) + md5(Math.random().toString()); sessionStorage.setItem("sessionId", e); })();
         let r = { username: u.username, passwd: sha256.exports.sha256((null == e ? void 0 : e.token) + u.password), token: e.token, sessionId: "" };
-        u_isCid("BR0491") && (r.isPrev = 1);
-        return api({ cmd: 100, method: "POST", ...r });
+        u_isCid("BR0491") && (r.isProtectUN = "1", r.username = u.username);
+        Request.request_post("9911aabb-620d-47da-ae47-33d8401401c4", r);
       });
-    }
+    };
   `;
   const analysis = analyzeZltScriptBundle(firmwareJs, '/assets/index.8746195b.js');
   assert.deepEqual(analysis.preLoginTokenCall, {
-    cmd: 1,
+    cmd: '3830c61a-620d-47da-ae47-33d8401401c4',
     method: 'GET',
-    sessionId: 'a1b2c31a-620d-47da-ae47-33d8401401c4',
+    sessionId: '',
   });
-  assert.equal(analysis.loginCmd, 100);
+  assert.equal(analysis.loginCmd, '9911aabb-620d-47da-ae47-33d8401401c4');
   assert.equal(analysis.passwordField, 'passwd');
   assert.equal(analysis.hashMode, 'sha256');
   assert.equal(analysis.snippets.length >= 2, true);
+});
+
+test('sanitizeManualSessionId ignores empty JSON payloads and extracts non-empty sessionId', () => {
+  assert.equal(sanitizeManualSessionId('{routerUrl: "http://192.168.1.1", password: "x", sessionId: ""}'), '');
+  assert.equal(sanitizeManualSessionId('{"sessionId": "abc123def"}'), 'abc123def');
+  assert.equal(sanitizeManualSessionId('rawsessiontoken99'), 'rawsessiontoken99');
 });
 
 test('isHttpCgiAuthFailure identifies success=false, failure result, and non-zero retcodes', () => {

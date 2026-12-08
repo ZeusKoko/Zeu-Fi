@@ -17,13 +17,13 @@ export interface ZltPreLoginTokenCall {
 
 export interface ZltScriptAnalysis {
   scriptUrl: string;
-  loginCmd: number | null;
+  loginCmd: number | string | null;
   passwordField: 'passwd' | 'password' | 'pwd' | null;
   hashMode: ZltHashMode | null;
   includesLanguage: boolean;
   includesSessionId: boolean;
   preLoginTokenCall: ZltPreLoginTokenCall | null;
-  statusCmds: number[];
+  statusCmds: (number | string)[];
   snippets: string[];
 }
 
@@ -178,17 +178,28 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
 
   if (bestLoginIdx !== -1) {
     const preWindow = js.slice(Math.max(0, bestLoginIdx - 340), bestLoginIdx + 40);
-    const postWindow = js.slice(bestLoginIdx, Math.min(js.length, bestLoginIdx + 560));
+    const postWindow = js.slice(bestLoginIdx, Math.min(js.length, bestLoginIdx + 760));
     const fullLoginWindow = js.slice(
-      Math.max(0, bestLoginIdx - 320),
-      Math.min(js.length, bestLoginIdx + 480)
+      Math.max(0, bestLoginIdx - 220),
+      Math.min(js.length, bestLoginIdx + 640)
     );
 
-    // Extract pre-login token request object `{ ... sessionId: "<uuid>" ... }).then(`
-    const preObjMatch = /\{([^{}]{10,220}sessionId\s*:\s*["']([0-9a-f-]{16,64})["'][^{}]{0,120})\}\s*\)\s*\.then/i.exec(
-      preWindow
-    );
-    if (preObjMatch) {
+    // Format A: `Request.request_get("<uuid>") .then(`
+    const reqGetMatch =
+      /request_(get|post)\(\s*["']([^"']{4,64})["']\s*(?:,\s*[^)]*)?\)\s*\.then/i.exec(preWindow);
+    // Format B: `{cmd:..., sessionId:"<uuid>"}).then(`
+    const preObjMatch =
+      /\{([^{}]{10,220}sessionId\s*:\s*["']([0-9a-f-]{16,64})["'][^{}]{0,120})\}\s*\)\s*\.then/i.exec(
+        preWindow
+      );
+
+    if (reqGetMatch) {
+      result.preLoginTokenCall = {
+        cmd: reqGetMatch[2],
+        method: reqGetMatch[1].toUpperCase() === 'POST' ? 'POST' : 'GET',
+        sessionId: '',
+      };
+    } else if (preObjMatch) {
       const objBody = preObjMatch[1];
       const uuidSid = preObjMatch[2];
       const cmdM = /cmd\s*:\s*(?:(\d{1,5})|["']([^"']+)["'])/i.exec(objBody);
@@ -200,10 +211,13 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
       };
     }
 
-    // Extract loginCmd from postWindow (specifically AFTER `passwd:`, never from unrelated blocks)
-    const loginCmdM = /cmd\s*:\s*(\d{1,4})/i.exec(postWindow);
-    if (loginCmdM) {
-      result.loginCmd = Number(loginCmdM[1]);
+    // Extract loginCmd from postWindow (`Request.request_post("uuid", r)` OR `cmd: <num|uuid>`)
+    const reqPostM = /request_post\(\s*["']([^"']{4,64})["']/i.exec(postWindow);
+    const loginCmdM = /cmd\s*:\s*(?:(\d{1,4})|["']([^"']+)["'])/i.exec(postWindow);
+    if (reqPostM) {
+      result.loginCmd = reqPostM[1];
+    } else if (loginCmdM) {
+      result.loginCmd = loginCmdM[1] !== undefined ? Number(loginCmdM[1]) : loginCmdM[2];
     }
 
     if (/\bpasswd\b/i.test(postWindow)) result.passwordField = 'passwd';
@@ -219,28 +233,38 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     result.includesLanguage = /language\s*:/i.test(fullLoginWindow);
     result.includesSessionId = /sessionId/i.test(fullLoginWindow);
 
-    result.snippets.push(fullLoginWindow.replace(/\s+/g, ' ').trim().slice(0, 480));
+    result.snippets.push(fullLoginWindow.replace(/\s+/g, ' ').trim().slice(0, 620));
   }
 
-  // 2. Capture `http.cgi` transport wrapper / Axios interceptor snippet
-  const cgiIdx = js.search(/["'][^"']*http\.cgi["']/i);
-  if (cgiIdx !== -1) {
-    const cgiWin = js
-      .slice(Math.max(0, cgiIdx - 220), Math.min(js.length, cgiIdx + 240))
+  // 2. Capture `Request.request_get` / `request_post` implementation + axios wrapper
+  const reqDefIdx = js.search(/request_get\s*[:=]/i);
+  if (reqDefIdx !== -1) {
+    const reqDefWin = js
+      .slice(Math.max(0, reqDefIdx - 80), Math.min(js.length, reqDefIdx + 540))
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 420);
-    if (cgiWin) result.snippets.push(cgiWin);
+      .slice(0, 560);
+    if (reqDefWin) result.snippets.push(reqDefWin);
+  } else {
+    const cgiIdx = js.search(/["'][^"']*http\.cgi["']/i);
+    if (cgiIdx !== -1) {
+      const cgiWin = js
+        .slice(Math.max(0, cgiIdx - 80), Math.min(js.length, cgiIdx + 560))
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 560);
+      if (cgiWin) result.snippets.push(cgiWin);
+    }
   }
 
-  // 3. Capture sessionStorage.getItem("sessionId") interceptor or Promise.all post-login block
+  // 3. Capture axios interceptor / sessionStorage.getItem("sessionId") block
   const getSidIdx = js.search(/sessionStorage\.getItem\(\s*["']sessionId["']\s*\)/i);
   if (getSidIdx !== -1) {
     const sidWin = js
-      .slice(Math.max(0, getSidIdx - 140), Math.min(js.length, getSidIdx + 260))
+      .slice(Math.max(0, getSidIdx - 120), Math.min(js.length, getSidIdx + 340))
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 380);
+      .slice(0, 440);
     if (sidWin) result.snippets.push(sidWin);
   }
 
@@ -298,19 +322,32 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     }
   }
 
-  // Extract telemetry/status cmd IDs near known cellular/Wi-Fi/device keywords
-  const statusKeywords = /(?:rsrp|sinr|station|dhcp|battery|wifi|ssid|device|flow|signal)[^;{]{0,180}cmd\s*:\s*(\d{1,4})|cmd\s*:\s*(\d{1,4})[^;{]{0,180}(?:rsrp|sinr|station|dhcp|battery|wifi|ssid|device|flow|signal)/gi;
-  const cmdSet = new Set<number>();
+  // Extract telemetry/status cmd IDs (numbers or UUIDs) near known cellular/Wi-Fi/device keywords
+  const statusKeywords =
+    /(?:rsrp|sinr|station|dhcp|battery|wifi|ssid|device|flow|signal)[^;{]{0,180}(?:cmd\s*:\s*(\d{1,4})|request_get\(\s*["']([^"']{4,64})["'])|(?:cmd\s*:\s*(\d{1,4})|request_get\(\s*["']([^"']{4,64})["'])[^;{]{0,180}(?:rsrp|sinr|station|dhcp|battery|wifi|ssid|device|flow|signal)/gi;
+  const cmdSet = new Set<number | string>();
   let statusMatch: RegExpExecArray | null;
   while ((statusMatch = statusKeywords.exec(js)) !== null && cmdSet.size < 8) {
-    const num = Number(statusMatch[1] ?? statusMatch[2]);
-    if (Number.isFinite(num) && num !== result.loginCmd) {
-      cmdSet.add(num);
+    const rawNum = statusMatch[1] ?? statusMatch[3];
+    const rawUuid = statusMatch[2] ?? statusMatch[4];
+    const val: number | string | null = rawNum ? Number(rawNum) : rawUuid ?? null;
+    if (val !== null && val !== result.loginCmd && val !== result.preLoginTokenCall?.cmd) {
+      cmdSet.add(val);
     }
   }
   result.statusCmds = Array.from(cmdSet);
 
   return result;
+}
+
+export function sanitizeManualSessionId(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('{') || trimmed.includes('routerUrl') || trimmed.includes('password')) {
+    const sidMatch = /sessionId["']?\s*:\s*["']([^"']+)["']/i.exec(trimmed);
+    return sidMatch ? sidMatch[1].trim() : '';
+  }
+  return trimmed;
 }
 
 export function formatHttpCgiResponseNote(rawBody: string, maxLen = 220): string {
@@ -494,7 +531,7 @@ export class ZltBridgeClient {
   private sessionCookie = '';
   private sessionId = '';
   private protocol: ZltProtocolVariant | null = null;
-  private statusCmds: number[] = [1, 101, 102, 105];
+  private statusCmds: (number | string)[] = [1, 101, 102, 105];
   private connected = false;
   private lastError: string | null = null;
 
@@ -684,7 +721,7 @@ export class ZltBridgeClient {
 
     try {
       if (variant === 'http-cgi') {
-        const trimmedSession = manualSessionId.trim();
+        const trimmedSession = sanitizeManualSessionId(manualSessionId);
         if (trimmedSession) {
           this.sessionId = trimmedSession;
           const checkCmd = this.statusCmds[0] ?? 1;
