@@ -62,6 +62,30 @@ test('analyzeZltScriptBundle ignores Axios vendor boilerplate and extracts real 
   assert.equal(hashPasswordForMode('test', 'sha256').length, 64);
 });
 
+test('analyzeZltScriptBundle extracts ZLT X17U 4.1.25 UUID pre-login token call and salted sha256 loginCmd', () => {
+  const firmwareJs = `
+    const req = ({cmd: e, method: t, ...n}) => axios.post("/cgi-bin/http.cgi", {cmd: e, method: t, sessionId: sessionStorage.getItem("sessionId") || "", ...n});
+    async function login(u) {
+      api({cmd: 1, method: "GET", sessionId: "a1b2c31a-620d-47da-ae47-33d8401401c4"}).then(e => {
+        (() => { const e = md5(Math.random().toString()) + md5(Math.random().toString()); sessionStorage.setItem("sessionId", e); })();
+        let r = { username: u.username, passwd: sha256.exports.sha256((null == e ? void 0 : e.token) + u.password), token: e.token, sessionId: "" };
+        u_isCid("BR0491") && (r.isPrev = 1);
+        return api({ cmd: 100, method: "POST", ...r });
+      });
+    }
+  `;
+  const analysis = analyzeZltScriptBundle(firmwareJs, '/assets/index.8746195b.js');
+  assert.deepEqual(analysis.preLoginTokenCall, {
+    cmd: 1,
+    method: 'GET',
+    sessionId: 'a1b2c31a-620d-47da-ae47-33d8401401c4',
+  });
+  assert.equal(analysis.loginCmd, 100);
+  assert.equal(analysis.passwordField, 'passwd');
+  assert.equal(analysis.hashMode, 'sha256');
+  assert.equal(analysis.snippets.length >= 2, true);
+});
+
 test('isHttpCgiAuthFailure identifies success=false, failure result, and non-zero retcodes', () => {
   assert.equal(isHttpCgiAuthFailure({success: false}), true);
   assert.equal(isHttpCgiAuthFailure({retcode: -1}), true);

@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import type {
   ConnectedDevice,
   DeviceCategory,
@@ -9,6 +9,12 @@ import type {
 export type ZltProtocolVariant = 'http-cgi' | 'reqproc' | 'goform';
 export type ZltHashMode = 'sha256' | 'md5' | 'base64' | 'aes' | 'rsa' | 'plain';
 
+export interface ZltPreLoginTokenCall {
+  cmd: number | string;
+  method: 'GET' | 'POST';
+  sessionId: string;
+}
+
 export interface ZltScriptAnalysis {
   scriptUrl: string;
   loginCmd: number | null;
@@ -16,6 +22,7 @@ export interface ZltScriptAnalysis {
   hashMode: ZltHashMode | null;
   includesLanguage: boolean;
   includesSessionId: boolean;
+  preLoginTokenCall: ZltPreLoginTokenCall | null;
   statusCmds: number[];
   snippets: string[];
 }
@@ -148,106 +155,146 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     hashMode: null,
     includesLanguage: false,
     includesSessionId: false,
+    preLoginTokenCall: null,
     statusCmds: [],
     snippets: [],
   };
 
   if (!js) return result;
 
-  const candidateWindows: {text: string; score: number}[] = [];
-  const seenCompact = new Set<string>();
+  // 1. Precision search for the router's `passwd:` / `e.token + u.password` login routine
+  const loginPattern =
+    /(?:passwd|password)\s*:\s*(?:[a-zA-Z0-9_$.]+\.)?sha256\b[^;]{0,180}|(?:username|userName)\s*:[^}]{0,120}(?:passwd|password)\s*:[^}]{0,220}sessionId/gi;
+  let loginMatch: RegExpExecArray | null;
+  let bestLoginIdx = -1;
 
-  const pushWindow = (centerIdx: number, matchLen: number, baseScore: number) => {
-    const start = Math.max(0, centerIdx - 140);
-    const end = Math.min(js.length, centerIdx + matchLen + 180);
-    const windowText = js.slice(start, end);
-    if (isVendorBoilerplate(windowText)) return;
-
-    const compact = windowText.replace(/\s+/g, ' ').trim();
-    if (!compact || seenCompact.has(compact.slice(0, 120))) return;
-    seenCompact.add(compact.slice(0, 120));
-
-    let score = baseScore;
-    if (/http\.cgi/i.test(windowText)) score += 5;
-    if (/sessionId/i.test(windowText)) score += 4;
-    if (/cmd\s*:\s*\d{1,4}/i.test(windowText)) score += 4;
-    if (/\b(?:passwd|password|pwd)\b/i.test(windowText)) score += 4;
-    if (/\b(?:login|username|userName)\b/i.test(windowText)) score += 3;
-
-    candidateWindows.push({text: windowText, score});
-  };
-
-  // Anchor 1: Router-specific `http.cgi` references
-  const cgiRegex = /http\.cgi/gi;
-  let m: RegExpExecArray | null;
-  let count = 0;
-  while ((m = cgiRegex.exec(js)) !== null && count < 20) {
-    pushWindow(m.index, m[0].length, 4);
-    count++;
+  while ((loginMatch = loginPattern.exec(js)) !== null) {
+    const windowCheck = js.slice(Math.max(0, loginMatch.index - 80), loginMatch.index + 240);
+    if (!isVendorBoilerplate(windowCheck)) {
+      bestLoginIdx = loginMatch.index;
+      break;
+    }
   }
 
-  // Anchor 2: Router-specific `sessionId` usages (never present in Axios/Vue core)
-  const sessionRegex = /sessionId/gi;
-  count = 0;
-  while ((m = sessionRegex.exec(js)) !== null && count < 30) {
-    pushWindow(m.index, m[0].length, 3);
-    count++;
+  if (bestLoginIdx !== -1) {
+    const preWindow = js.slice(Math.max(0, bestLoginIdx - 340), bestLoginIdx + 40);
+    const postWindow = js.slice(bestLoginIdx, Math.min(js.length, bestLoginIdx + 560));
+    const fullLoginWindow = js.slice(
+      Math.max(0, bestLoginIdx - 320),
+      Math.min(js.length, bestLoginIdx + 480)
+    );
+
+    // Extract pre-login token request object `{ ... sessionId: "<uuid>" ... }).then(`
+    const preObjMatch = /\{([^{}]{10,220}sessionId\s*:\s*["']([0-9a-f-]{16,64})["'][^{}]{0,120})\}\s*\)\s*\.then/i.exec(
+      preWindow
+    );
+    if (preObjMatch) {
+      const objBody = preObjMatch[1];
+      const uuidSid = preObjMatch[2];
+      const cmdM = /cmd\s*:\s*(?:(\d{1,5})|["']([^"']+)["'])/i.exec(objBody);
+      const methodM = /method\s*:\s*["'](GET|POST)["']/i.exec(objBody);
+      result.preLoginTokenCall = {
+        cmd: cmdM ? (cmdM[1] !== undefined ? Number(cmdM[1]) : cmdM[2]) : 0,
+        method: methodM && methodM[1].toUpperCase() === 'POST' ? 'POST' : 'GET',
+        sessionId: uuidSid,
+      };
+    }
+
+    // Extract loginCmd from postWindow (specifically AFTER `passwd:`, never from unrelated blocks)
+    const loginCmdM = /cmd\s*:\s*(\d{1,4})/i.exec(postWindow);
+    if (loginCmdM) {
+      result.loginCmd = Number(loginCmdM[1]);
+    }
+
+    if (/\bpasswd\b/i.test(postWindow)) result.passwordField = 'passwd';
+    else if (/\bpassword\b/i.test(postWindow)) result.passwordField = 'password';
+    else if (/\bpwd\b/i.test(postWindow)) result.passwordField = 'pwd';
+
+    if (/JSEncrypt|RSA|publicKey/i.test(fullLoginWindow)) result.hashMode = 'rsa';
+    else if (/CryptoJS\.AES|AES\.encrypt/i.test(fullLoginWindow)) result.hashMode = 'aes';
+    else if (/sha256/i.test(fullLoginWindow)) result.hashMode = 'sha256';
+    else if (/\bmd5\b/i.test(fullLoginWindow)) result.hashMode = 'md5';
+    else if (/\bbtoa\b|base64/i.test(fullLoginWindow)) result.hashMode = 'base64';
+
+    result.includesLanguage = /language\s*:/i.test(fullLoginWindow);
+    result.includesSessionId = /sessionId/i.test(fullLoginWindow);
+
+    result.snippets.push(fullLoginWindow.replace(/\s+/g, ' ').trim().slice(0, 480));
   }
 
-  // Anchor 3: `cmd: <num>` paired with login/password fields
-  const cmdLoginRegex =
-    /cmd\s*:\s*\d{1,4}[^;{}]{0,240}(?:passwd|password|pwd|login|username)|(?:passwd|password|pwd|login|username)[^;{}]{0,240}cmd\s*:\s*\d{1,4}/gi;
-  count = 0;
-  while ((m = cmdLoginRegex.exec(js)) !== null && count < 20) {
-    pushWindow(m.index, m[0].length, 5);
-    count++;
+  // 2. Capture `http.cgi` transport wrapper / Axios interceptor snippet
+  const cgiIdx = js.search(/["'][^"']*http\.cgi["']/i);
+  if (cgiIdx !== -1) {
+    const cgiWin = js
+      .slice(Math.max(0, cgiIdx - 220), Math.min(js.length, cgiIdx + 240))
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 420);
+    if (cgiWin) result.snippets.push(cgiWin);
   }
 
-  // Fallback Anchor 4: Non-vendor username+password blocks
-  const userPassRegex =
-    /(?:username|userName)[^;{]{0,200}(?:passwd|password|pwd)|(?:passwd|password|pwd)[^;{]{0,200}(?:username|userName)/gi;
-  count = 0;
-  while ((m = userPassRegex.exec(js)) !== null && count < 20) {
-    pushWindow(m.index, m[0].length, 2);
-    count++;
+  // 3. Capture sessionStorage.getItem("sessionId") interceptor or Promise.all post-login block
+  const getSidIdx = js.search(/sessionStorage\.getItem\(\s*["']sessionId["']\s*\)/i);
+  if (getSidIdx !== -1) {
+    const sidWin = js
+      .slice(Math.max(0, getSidIdx - 140), Math.min(js.length, getSidIdx + 260))
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 380);
+    if (sidWin) result.snippets.push(sidWin);
   }
 
-  candidateWindows.sort((a, b) => b.score - a.score);
+  // 4. Fallback scan if precision login match wasn't hit
+  if (bestLoginIdx === -1) {
+    const candidateWindows: {text: string; score: number}[] = [];
+    const seenCompact = new Set<string>();
+    const pushWindow = (centerIdx: number, matchLen: number, baseScore: number) => {
+      const windowText = js.slice(
+        Math.max(0, centerIdx - 140),
+        Math.min(js.length, centerIdx + matchLen + 200)
+      );
+      if (isVendorBoilerplate(windowText)) return;
+      const compact = windowText.replace(/\s+/g, ' ').trim();
+      if (!compact || seenCompact.has(compact.slice(0, 100))) return;
+      seenCompact.add(compact.slice(0, 100));
+      let score = baseScore;
+      if (/http\.cgi/i.test(windowText)) score += 5;
+      if (/sessionId/i.test(windowText)) score += 4;
+      if (/cmd\s*:\s*\d{1,4}/i.test(windowText)) score += 4;
+      if (/\b(?:passwd|password|pwd)\b/i.test(windowText)) score += 4;
+      candidateWindows.push({text: windowText, score});
+    };
 
-  for (const w of candidateWindows) {
-    const windowText = w.text;
-
-    if (result.loginCmd === null && /\b(?:passwd|password|pwd|login|username|userName)\b/i.test(windowText)) {
-      const cmdMatch = /cmd\s*:\s*(\d{1,4})/i.exec(windowText);
-      if (cmdMatch) {
-        result.loginCmd = Number(cmdMatch[1]);
+    const fallbackRegex =
+      /cmd\s*:\s*\d{1,4}[^;{}]{0,240}(?:passwd|password|pwd|login|username)|(?:passwd|password|pwd|login|username)[^;{}]{0,240}cmd\s*:\s*\d{1,4}/gi;
+    let m: RegExpExecArray | null;
+    let count = 0;
+    while ((m = fallbackRegex.exec(js)) !== null && count < 20) {
+      pushWindow(m.index, m[0].length, 4);
+      count++;
+    }
+    candidateWindows.sort((a, b) => b.score - a.score);
+    for (const w of candidateWindows) {
+      if (result.loginCmd === null) {
+        const cmdM = /cmd\s*:\s*(\d{1,4})/i.exec(w.text);
+        if (cmdM) result.loginCmd = Number(cmdM[1]);
       }
-    }
-
-    if (!result.passwordField && !isVendorBoilerplate(windowText)) {
-      if (/\bpasswd\b/i.test(windowText)) result.passwordField = 'passwd';
-      else if (/\bpassword\b/i.test(windowText)) result.passwordField = 'password';
-      else if (/\bpwd\b/i.test(windowText)) result.passwordField = 'pwd';
-    }
-
-    if (!result.hashMode && /\b(?:passwd|password|pwd|login|http\.cgi)\b/i.test(windowText)) {
-      if (/JSEncrypt|RSA|publicKey/i.test(windowText)) result.hashMode = 'rsa';
-      else if (/CryptoJS\.AES|AES\.encrypt/i.test(windowText)) result.hashMode = 'aes';
-      else if (/sha256/i.test(windowText)) result.hashMode = 'sha256';
-      else if (/\bmd5\b/i.test(windowText)) result.hashMode = 'md5';
-      else if (/\bbtoa\b|base64/i.test(windowText)) result.hashMode = 'base64';
-    }
-
-    if (/language\s*:/i.test(windowText)) {
-      result.includesLanguage = true;
-    }
-
-    if (/sessionId/i.test(windowText)) {
-      result.includesSessionId = true;
-    }
-
-    if (result.snippets.length < 3) {
-      result.snippets.push(windowText.replace(/\s+/g, ' ').trim().slice(0, 180));
+      if (!result.passwordField) {
+        if (/\bpasswd\b/i.test(w.text)) result.passwordField = 'passwd';
+        else if (/\bpassword\b/i.test(w.text)) result.passwordField = 'password';
+        else if (/\bpwd\b/i.test(w.text)) result.passwordField = 'pwd';
+      }
+      if (!result.hashMode) {
+        if (/JSEncrypt|RSA|publicKey/i.test(w.text)) result.hashMode = 'rsa';
+        else if (/CryptoJS\.AES|AES\.encrypt/i.test(w.text)) result.hashMode = 'aes';
+        else if (/sha256/i.test(w.text)) result.hashMode = 'sha256';
+        else if (/\bmd5\b/i.test(w.text)) result.hashMode = 'md5';
+      }
+      if (/language\s*:/i.test(w.text)) result.includesLanguage = true;
+      if (/sessionId/i.test(w.text)) result.includesSessionId = true;
+      if (result.snippets.length < 3) {
+        result.snippets.push(w.text.replace(/\s+/g, ' ').trim().slice(0, 320));
+      }
     }
   }
 
@@ -680,16 +727,56 @@ export class ZltBridgeClient {
           return {ok: false, error: this.lastError, report};
         }
 
+        // Step 1: Fetch pre-login salt token if router JS defines a preLoginTokenCall (UUID sessionId)
+        let preLoginToken = '';
+        let preLoginNote = '';
+        if (analysis?.preLoginTokenCall) {
+          const pre = analysis.preLoginTokenCall;
+          const tokenRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Referer: `${this.routerUrl}/index.html`,
+            },
+            body: JSON.stringify({
+              method: pre.method,
+              cmd: pre.cmd,
+              sessionId: pre.sessionId,
+            }),
+            signal: AbortSignal.timeout(4000),
+          });
+          const tokenRaw = await tokenRes.text();
+          preLoginNote = `token(cmd ${String(pre.cmd)}): ${formatHttpCgiResponseNote(tokenRaw, 120)}`;
+          try {
+            const tokenJson = JSON.parse(tokenRaw) as Record<string, unknown>;
+            if (tokenJson['token']) {
+              preLoginToken = String(tokenJson['token']);
+            } else if (
+              tokenJson['data'] &&
+              typeof tokenJson['data'] === 'object' &&
+              (tokenJson['data'] as Record<string, unknown>)['token']
+            ) {
+              preLoginToken = String((tokenJson['data'] as Record<string, unknown>)['token']);
+            }
+          } catch {
+            // Non-JSON token response
+          }
+        }
+
+        // Step 2: Generate client 64-char hex sessionId (matches md5(rand)+md5(rand)) & compute salted SHA-256
+        const clientSessionId = randomBytes(32).toString('hex');
         const loginCmd = analysis?.loginCmd ?? 100;
         const passField = analysis?.passwordField ?? 'passwd';
-        const encodedPass = hashPasswordForMode(password, analysis?.hashMode ?? null);
+        const passwordInput = preLoginToken ? `${preLoginToken}${password}` : password;
+        const encodedPass = hashPasswordForMode(passwordInput, analysis?.hashMode ?? null);
 
         const loginPayload: Record<string, unknown> = {
           method: 'POST',
           cmd: loginCmd,
-          sessionId: '',
+          sessionId: clientSessionId,
           username: 'admin',
           [passField]: encodedPass,
+          ...(preLoginToken ? {token: preLoginToken} : {}),
           ...(analysis?.includesLanguage ? {language: 'EN'} : {}),
         };
 
@@ -723,11 +810,14 @@ export class ZltBridgeClient {
           (json['data'] as Record<string, unknown>)['sessionId']
         ) {
           this.sessionId = String((json['data'] as Record<string, unknown>)['sessionId']);
+        } else {
+          this.sessionId = clientSessionId;
         }
 
         if (!loginRes.ok || isHttpCgiAuthFailure(json)) {
           this.connected = false;
-          this.lastError = `Router rejected login via /cgi-bin/http.cgi (cmd ${loginCmd}, field "${passField}", hash ${analysis?.hashMode ?? 'plain'}): ${formatHttpCgiResponseNote(rawText)}`;
+          const prefix = preLoginNote ? `${preLoginNote} · ` : '';
+          this.lastError = `${prefix}Router rejected login via /cgi-bin/http.cgi (cmd ${loginCmd}, field "${passField}", hash ${analysis?.hashMode ?? 'plain'}): ${formatHttpCgiResponseNote(rawText)}`;
           return {ok: false, error: this.lastError, report};
         }
 
