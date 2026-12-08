@@ -347,6 +347,8 @@ export class RouterState {
         sinrDb: t.hasLiveSignal ? t.sinrDb : m.sinrDb,
         rsrqDb: t.hasLiveSignal ? t.rsrqDb : m.rsrqDb,
         nrBand: t.hasLiveSignal ? t.nrBand : m.nrBand,
+        frequencyMhz: t.frequencyMhz ?? m.frequencyMhz,
+        towerId: t.towerId ?? m.towerId,
         monthlyUsedGb: t.monthlyUsedGb > 0 ? t.monthlyUsedGb : m.monthlyUsedGb,
       }));
 

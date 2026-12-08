@@ -53,6 +53,8 @@ export interface ZltTelemetrySnapshot {
   sinrDb: number;
   rsrqDb: number;
   nrBand: string;
+  frequencyMhz?: number | null;
+  towerId?: string | null;
   networkMode: NetworkMode;
   batteryPercent: number | null;
   batteryCharging: boolean | null;
@@ -170,10 +172,10 @@ export function extractViteChunkUrls(js: string, scriptUrl: string, baseUrl: str
   if (!js || !scriptUrl) return [];
   const chunkRegex = /["'](\.?\/?(?:assets\/)?[A-Za-z0-9_.-]{2,64}\.js)["']/gi;
   const vendorRegex = /(?:vue|pinia|axios|echarts|lodash|element|vant|antd|polyfill|vendor|crypto|sha256|md5|i18n|dayjs|moment|tailwind)/i;
-  const skipSubpageRegex = /(?:adguard|openvpn|vxlan|vlan|firewall|tr069|cwmp|ddns|upnp|dmz|sms|ussd|diagnos|ping|upgrade|fota|about|help|vpn|ipsec|pptp|l2tp|gre|multipleDhcp|portForward|urlFilter|staticRout|filteringRule|cellLock|internetTime|mobileDM|oneNet|simLock|syslog|snmp|igmp)/i;
+  const skipSubpageRegex = /(?:adguard|openvpn|vxlan|vlan|firewall|tr069|cwmp|ddns|upnp|dmz|sms|ussd|diagnos|ping|upgrade|fota|about|help|vpn|ipsec|pptp|l2tp|gre|multipleDhcp|portForward|urlFilter|staticRout|filteringRule|cellLock|internetTime|mobileDM|oneNet|simLock|simUnlock|simStatus|simSwitch|esim|sliceConfig|ueCapability|otherConfig|bypassRouter|wifiToRestart|wifiGeolocation|mainApn|multipleApn|apnSetting|syslog|snmp|igmp)/i;
   const i18nLangRegex = /(?:^|\/)[a-z]{2}(?:[_-][a-zA-Z]{2,4})?\.[0-9a-f]{6,16}\.js$/i;
-  const highPriorityRegex = /(?:connectedDevice|home|overview|dashboard|traffic|flow|throughput|battery|power|wanInfo|staList)/i;
-  const priorityRegex = /(?:status|device|wifi|wlan|signal|networkMode|networkConfig|mainDhcp|dhcp|lan|lte|5g|loop|config|index|store|statistics|speedtest|internet|sim|mobile|router|terminal|client|apn)/i;
+  const highPriorityRegex = /(?:connectedDevice|home|overview|dashboard|traffic|flow|throughput|battery|power|charge|ups|wanInfo|staList|mainPage|firstPage|sysStatus|deviceMgmt)/i;
+  const priorityRegex = /(?:status|device|wifi|wlan|signal|networkMode|networkConfig|mainDhcp|dhcp|lan|lte|5g|loop|config|index|store|statistics|speedtest|internet|mobile|router|terminal|client)/i;
 
   const seen = new Set<string>();
   const scored: {url: string; score: number}[] = [];
@@ -440,7 +442,7 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
       const resolved = uuidVarMap.get(icM[1]);
       if (resolved) coreDashboardCmds.add(resolved);
     }
-    if (result.snippets.length < 5) {
+    if (result.snippets.length < 8) {
       result.snippets.push(bodyWin.replace(/\s+/g, ' ').trim().slice(0, 500));
     }
   }
@@ -704,6 +706,11 @@ export function isHttpCgiSessionExpired(json: Record<string, unknown>): boolean 
   return /\b(?:NO_AUTH|UNAUTH|UNAUTHORIZED|SESSION_EXPIRED|NOT_LOGIN|NEED_LOGIN)\b/i.test(msg);
 }
 
+export function shouldTreatHttpCgiAsExpired(okCount: number, authFailCount: number): boolean {
+  if (authFailCount <= 0) return false;
+  return okCount === 0 || authFailCount >= okCount;
+}
+
 function toNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
@@ -779,16 +786,7 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
       const hostname = String(
         rawHostname && String(rawHostname).trim() ? rawHostname : `Client ${idx + 1}`
       );
-      const bandRaw = String(
-        item['wifi_mode'] ??
-          item['band'] ??
-          item['wifiBand'] ??
-          item['Interface'] ??
-          item['connectType'] ??
-          item['type'] ??
-          '5G'
-      );
-      const band: WifiBand = bandRaw.includes('2.4') ? '2.4 GHz' : '5 GHz';
+      const band = detectDeviceWifiBand(item);
 
       const rxKbps = toNumber(
         item['rx_rate'] ??
@@ -797,6 +795,9 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
           item['downSpeed'] ??
           item['dlSpeed'] ??
           item['rxSpeed'] ??
+          item['curRxRate'] ??
+          item['rxRate'] ??
+          item['dl_speed'] ??
           item['downloadRate'],
         0
       );
@@ -807,6 +808,9 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
           item['upSpeed'] ??
           item['ulSpeed'] ??
           item['txSpeed'] ??
+          item['curTxRate'] ??
+          item['txRate'] ??
+          item['ul_speed'] ??
           item['uploadRate'],
         0
       );
@@ -821,14 +825,20 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
         downloadMbps: round1(Math.max(0, rxKbps / 1000)),
         uploadMbps: round1(Math.max(0, txKbps / 1000)),
         signalStrengthDbm: toNumber(
-          item['rssi'] ?? item['Signal'] ?? item['signal'] ?? item['signalStrength'],
+          item['rssi'] ?? item['Signal'] ?? item['signal'] ?? item['signalStrength'] ?? item['wifiRssi'],
           -58
         ),
         connectedSince: String(
-          item['connect_time'] ?? item['onlineTime'] ?? item['connectTime'] ?? 'Active'
+          item['connect_time'] ??
+            item['onlineTime'] ??
+            item['online_time'] ??
+            item['connectTime'] ??
+            item['upTime'] ??
+            'Active'
         ),
         sessionDataMb: Math.round(
-          toNumber(item['rx_bytes'] ?? item['rxBytes'] ?? item['downBytes'], 0) / (1024 * 1024)
+          toNumber(item['rx_bytes'] ?? item['rxBytes'] ?? item['downBytes'] ?? item['totalBytes'], 0) /
+            (1024 * 1024)
         ),
         priority: 'auto',
         blocked: Boolean(
@@ -840,6 +850,81 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
       };
     })
     .filter((d): d is ConnectedDevice => d !== null);
+}
+
+export function detectDeviceWifiBand(item: Record<string, unknown>): WifiBand {
+  const candidates = [
+    item['band'],
+    item['wifiBand'],
+    item['wifi_mode'],
+    item['wifiMode'],
+    item['wifiType'],
+    item['bandType'],
+    item['radio'],
+    item['radioType'],
+    item['connectType'],
+    item['connect_type'],
+    item['connType'],
+    item['linkType'],
+    item['netType'],
+    item['interface'],
+    item['Interface'],
+    item['iface'],
+    item['wlan'],
+    item['ap'],
+    item['apName'],
+    item['deviceType'],
+    item['type'],
+  ];
+
+  for (const raw of candidates) {
+    if (raw === undefined || raw === null) continue;
+    const lower = String(raw).trim().toLowerCase();
+    if (!lower) continue;
+    if (
+      lower.includes('2.4') ||
+      lower.includes('24g') ||
+      lower.includes('2g') ||
+      lower.includes('2_4') ||
+      lower.includes('wlan2') ||
+      lower.includes('wifi2') ||
+      lower.includes('wifi_24') ||
+      lower.includes('ra0') ||
+      lower.includes('wl0') ||
+      lower.includes('ath0') ||
+      lower.includes('11b') ||
+      lower.includes('11g') ||
+      (lower.includes('11n') && !lower.includes('5g') && !lower.includes('ac'))
+    ) {
+      return '2.4 GHz';
+    }
+    if (
+      lower.includes('5g') ||
+      lower.includes('5.8') ||
+      lower.includes('5ghz') ||
+      lower.includes('wlan5') ||
+      lower.includes('wifi5') ||
+      lower.includes('11a') ||
+      lower.includes('11ac')
+    ) {
+      return '5 GHz';
+    }
+  }
+
+  const freqVal = toNumber(item['freq'] ?? item['frequency'], 0);
+  if (freqVal >= 2400 && freqVal <= 2500) return '2.4 GHz';
+  if (freqVal >= 5000 && freqVal <= 5950) return '5 GHz';
+
+  const chVal = toNumber(item['channel'] ?? item['wifiChannel'], 0);
+  if (chVal >= 1 && chVal <= 14) return '2.4 GHz';
+  if (chVal >= 36 && chVal <= 177) return '5 GHz';
+
+  const ssidVal = String(item['ssid'] ?? item['ssidName'] ?? '').toLowerCase();
+  if (ssidVal.includes('2.4') || ssidVal.includes('24g') || ssidVal.includes('_2g')) {
+    return '2.4 GHz';
+  }
+
+  return '5 GHz';
 }
 
 function isLikelyDeviceArray(arr: unknown[]): boolean {
@@ -991,12 +1076,14 @@ function parseThroughputMbps(rawVal: unknown, keyName: string): number {
     if (lower.includes('mb/s')) return round1(num * 8);
     if (lower.includes('kbps')) return round1(num / 1000);
     if (lower.includes('kb/s')) return round1((num * 8) / 1000);
+    if (lower.includes('bps')) return round1(num / 1_000_000);
     if (lower.includes('b/s')) return round1((num * 8) / 1_000_000);
   }
   const num = toNumber(rawVal, 0);
   const k = keyName.toLowerCase();
   if (k.includes('mbps')) return round1(Math.max(0, num));
   if (k.includes('kbps')) return round1(Math.max(0, num / 1000));
+  if (k.endsWith('_bps') || k.endsWith('bps')) return round1(Math.max(0, num / 1_000_000));
   return round1(Math.max(0, (num * 8) / 1_000_000));
 }
 
@@ -1039,14 +1126,30 @@ export function parseZltTelemetryPayload(
     'rx_thrpt',
     'dl_speed',
     'rx_speed',
+    'down_speed',
+    'download_speed',
+    'downloadSpeed',
+    'cur_dl_speed',
+    'curDlSpeed',
+    'realtime_dl_speed',
+    'realtimeDlSpeed',
     'downSpeed',
     'dlSpeed',
+    'downRate',
+    'dlRate',
+    'dl_rate',
+    'rx_rate',
     'rxRate',
     'curDlRate',
     'wanRxSpeed',
+    'wan_rx_rate',
+    'wanRxRate',
     'rx_kbps',
     'dlKbps',
     'rxSpeedKbps',
+    'rx_bps',
+    'dl_bps',
+    'rxBytesPerSec',
     'downlinkRate',
     'rxSpeed',
   ]);
@@ -1058,14 +1161,30 @@ export function parseZltTelemetryPayload(
     'tx_thrpt',
     'ul_speed',
     'tx_speed',
+    'up_speed',
+    'upload_speed',
+    'uploadSpeed',
+    'cur_ul_speed',
+    'curUlSpeed',
+    'realtime_ul_speed',
+    'realtimeUlSpeed',
     'upSpeed',
     'ulSpeed',
+    'upRate',
+    'ulRate',
+    'ul_rate',
+    'tx_rate',
     'txRate',
     'curUlRate',
     'wanTxSpeed',
+    'wan_tx_rate',
+    'wanTxRate',
     'tx_kbps',
     'ulKbps',
     'txSpeedKbps',
+    'tx_bps',
+    'ul_bps',
+    'txBytesPerSec',
     'uplinkRate',
     'txSpeed',
   ]);
@@ -1161,11 +1280,21 @@ export function parseZltTelemetryPayload(
   const batteryEntry = pickFirstKey(raw, [
     'battery_pers',
     'battery_level',
+    'battery_capacity',
+    'batteryCapacity',
+    'battery_percent',
     'battery',
     'batteryPercent',
     'batteryLevel',
-    'powerPercent',
+    'bat_percent',
+    'bat_level',
+    'bat_cap',
+    'batPercent',
     'batLevel',
+    'powerPercent',
+    'power_percent',
+    'electric_quantity',
+    'electricQuantity',
     'batPers',
     'soc',
   ]);
@@ -1178,16 +1307,31 @@ export function parseZltTelemetryPayload(
     'battery_charging',
     'charging',
     'isCharging',
+    'charging_flag',
+    'chargingFlag',
+    'charge_flag',
+    'chargeFlag',
     'chargeStatus',
+    'charge_status',
     'chargerStatus',
+    'battery_status',
+    'batteryStatus',
+    'charge_state',
+    'chargeState',
     'acConnected',
   ]);
   const batteryCharging = chargingEntry
     ? chargingEntry.value === '1' ||
       chargingEntry.value === 1 ||
       chargingEntry.value === true ||
-      String(chargingEntry.value).toLowerCase() === 'charging'
+      String(chargingEntry.value).toLowerCase().includes('charg')
     : null;
+
+  const towerEntry = pickFirstKey(raw, ['CELL_ID_5G', 'CELL_ID', 'cell_id', 'cellId', 'towerId']);
+  const towerId = towerEntry ? String(towerEntry.value) : null;
+  const freqEntry = pickFirstKey(raw, ['FREQ_5G', 'FREQ', 'frequencyMhz', 'freqMhz']);
+  const parsedFreq = freqEntry ? Math.round(toNumber(freqEntry.value, 0)) : 0;
+  const frequencyMhz = parsedFreq > 0 ? parsedFreq : null;
 
   const monthlyBytes =
     toNumber(raw['monthly_rx_bytes'] ?? raw['monthRxBytes'] ?? raw['monthDlBytes'], 0) +
@@ -1255,6 +1399,8 @@ export function parseZltTelemetryPayload(
     sinrDb,
     rsrqDb,
     nrBand,
+    frequencyMhz,
+    towerId,
     networkMode,
     batteryPercent,
     batteryCharging,
@@ -1303,6 +1449,8 @@ export class ZltBridgeClient {
   private requestGetMethod: 'GET' | 'get' | 'POST' = 'GET';
   private actionCmds: Partial<Record<string, number | string>> = {};
   private includesLanguage = false;
+  private lastAnalysis: ZltScriptAnalysis | null = null;
+  private usedManualSession = false;
   private connected = false;
   private lastError: string | null = null;
   private lastDiagnostics: ZltTelemetryDiagnostics | null = null;
@@ -1333,6 +1481,8 @@ export class ZltBridgeClient {
     this.requestGetMethod = 'GET';
     this.actionCmds = {};
     this.includesLanguage = false;
+    this.lastAnalysis = null;
+    this.usedManualSession = false;
     this.lastError = null;
     this.lastDiagnostics = null;
   }
@@ -1535,11 +1685,13 @@ export class ZltBridgeClient {
     this.requestGetMethod = report.scriptAnalysis?.requestGetMethod ?? 'GET';
     this.actionCmds = report.scriptAnalysis?.actionCmds ?? {};
     this.includesLanguage = Boolean(report.scriptAnalysis?.includesLanguage);
+    this.lastAnalysis = report.scriptAnalysis ?? null;
 
     try {
       if (variant === 'http-cgi') {
         const trimmedSession = sanitizeManualSessionId(manualSessionId);
         if (trimmedSession) {
+          this.usedManualSession = true;
           this.sessionId = trimmedSession;
           const checkCmd = this.statusCmds[0] ?? 1;
           const checkRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
@@ -1571,34 +1723,13 @@ export class ZltBridgeClient {
           this.connected = true;
           this.lastError = null;
           if (report.scriptAnalysis?.postLoginTokenCmd) {
-            try {
-              const postTokRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Referer: `${this.routerUrl}/index.html`,
-                },
-                body: JSON.stringify({
-                  method: this.requestGetMethod,
-                  cmd: report.scriptAnalysis.postLoginTokenCmd,
-                  sessionId: this.sessionId,
-                }),
-                signal: AbortSignal.timeout(3000),
-              });
-              if (postTokRes.ok) {
-                const tokJson = (await postTokRes.json()) as Record<string, unknown>;
-                if (tokJson['token']) {
-                  this.postToken = String(tokJson['token']);
-                }
-              }
-            } catch {
-              // Optional post-token step
-            }
+            await this.fetchPostLoginToken(report.scriptAnalysis.postLoginTokenCmd);
           }
           return {ok: true, report};
         }
 
-        const analysis = report.scriptAnalysis;
+        this.usedManualSession = false;
+        const analysis = report.scriptAnalysis ?? null;
         if (analysis?.hashMode === 'rsa' || analysis?.hashMode === 'aes') {
           this.connected = false;
           this.lastError =
@@ -1606,130 +1737,15 @@ export class ZltBridgeClient {
           return {ok: false, error: this.lastError, report};
         }
 
-        // Step 1: Fetch pre-login salt token if router JS defines a preLoginTokenCall (UUID sessionId)
-        let preLoginToken = '';
-        let preLoginNote = '';
-        if (analysis?.preLoginTokenCall) {
-          const pre = analysis.preLoginTokenCall;
-          const tokenRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Referer: `${this.routerUrl}/index.html`,
-            },
-            body: JSON.stringify({
-              method: pre.method,
-              cmd: pre.cmd,
-              sessionId: pre.sessionId,
-            }),
-            signal: AbortSignal.timeout(4000),
-          });
-          const tokenRaw = await tokenRes.text();
-          preLoginNote = `token(cmd ${String(pre.cmd)}): ${formatHttpCgiResponseNote(tokenRaw, 120)}`;
-          try {
-            const tokenJson = JSON.parse(tokenRaw) as Record<string, unknown>;
-            if (tokenJson['token']) {
-              preLoginToken = String(tokenJson['token']);
-            } else if (
-              tokenJson['data'] &&
-              typeof tokenJson['data'] === 'object' &&
-              (tokenJson['data'] as Record<string, unknown>)['token']
-            ) {
-              preLoginToken = String((tokenJson['data'] as Record<string, unknown>)['token']);
-            }
-          } catch {
-            // Non-JSON token response
-          }
-        }
-
-        // Step 2: Generate client 64-char hex sessionId (matches md5(rand)+md5(rand)) & compute salted SHA-256
-        const clientSessionId = randomBytes(32).toString('hex');
-        const loginCmd = analysis?.loginCmd ?? 100;
-        const passField = analysis?.passwordField ?? 'passwd';
-        const passwordInput = preLoginToken ? `${preLoginToken}${password}` : password;
-        const encodedPass = hashPasswordForMode(passwordInput, analysis?.hashMode ?? null);
-
-        const loginPayload: Record<string, unknown> = {
-          method: 'POST',
-          cmd: loginCmd,
-          sessionId: clientSessionId,
-          username: 'admin',
-          [passField]: encodedPass,
-          ...(preLoginToken ? {token: preLoginToken} : {}),
-          ...(analysis?.includesLanguage ? {language: 'EN'} : {}),
-        };
-
-        const loginRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Referer: `${this.routerUrl}/index.html`,
-          },
-          body: JSON.stringify(loginPayload),
-          signal: AbortSignal.timeout(4000),
-        });
-        const setCookie = loginRes.headers.get('set-cookie');
-        if (setCookie) this.sessionCookie = setCookie.split(';')[0];
-
-        const rawText = await loginRes.text();
-        let json: Record<string, unknown> = {};
-        try {
-          json = JSON.parse(rawText) as Record<string, unknown>;
-        } catch {
+        const authResult = await this.authenticateHttpCgi(analysis);
+        if (!authResult.ok) {
           this.connected = false;
-          this.lastError = `Unexpected non-JSON response from /cgi-bin/http.cgi (HTTP ${loginRes.status}): ${formatHttpCgiResponseNote(rawText)}`;
-          return {ok: false, error: this.lastError, report};
-        }
-
-        if (json['sessionId']) {
-          this.sessionId = String(json['sessionId']);
-        } else if (
-          json['data'] &&
-          typeof json['data'] === 'object' &&
-          (json['data'] as Record<string, unknown>)['sessionId']
-        ) {
-          this.sessionId = String((json['data'] as Record<string, unknown>)['sessionId']);
-        } else {
-          this.sessionId = clientSessionId;
-        }
-
-        if (!loginRes.ok || isHttpCgiAuthFailure(json)) {
-          this.connected = false;
-          const prefix = preLoginNote ? `${preLoginNote} · ` : '';
-          this.lastError = `${prefix}Router rejected login via /cgi-bin/http.cgi (cmd ${loginCmd}, field "${passField}", hash ${analysis?.hashMode ?? 'plain'}): ${formatHttpCgiResponseNote(rawText)}`;
+          this.lastError = authResult.error ?? 'Router rejected login via /cgi-bin/http.cgi.';
           return {ok: false, error: this.lastError, report};
         }
 
         this.connected = true;
         this.lastError = null;
-
-        // Fetch post-login POST token (required by firmware 4.1.25 `request_post`) if discovered
-        if (analysis?.postLoginTokenCmd) {
-          try {
-            const postTokRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Referer: `${this.routerUrl}/index.html`,
-                ...(this.sessionCookie ? {Cookie: this.sessionCookie} : {}),
-              },
-              body: JSON.stringify({
-                method: this.requestGetMethod,
-                cmd: analysis.postLoginTokenCmd,
-                sessionId: this.sessionId,
-              }),
-              signal: AbortSignal.timeout(3000),
-            });
-            if (postTokRes.ok) {
-              const tokJson = (await postTokRes.json()) as Record<string, unknown>;
-              if (tokJson['token']) {
-                this.postToken = String(tokJson['token']);
-              }
-            }
-          } catch {
-            // Optional post-token step
-          }
-        }
         return {ok: true, report};
       }
 
@@ -1792,7 +1808,143 @@ export class ZltBridgeClient {
     }
   }
 
-  async fetchTelemetry(): Promise<{ok: true; data: ZltTelemetrySnapshot} | {ok: false; error: string}> {
+  private async fetchPostLoginToken(postLoginTokenCmd: number | string): Promise<void> {
+    if (!this.routerUrl) return;
+    try {
+      const postTokRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Referer: `${this.routerUrl}/index.html`,
+          ...(this.sessionCookie ? {Cookie: this.sessionCookie} : {}),
+        },
+        body: JSON.stringify({
+          method: this.requestGetMethod,
+          cmd: postLoginTokenCmd,
+          sessionId: this.sessionId,
+        }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (postTokRes.ok) {
+        const tokJson = (await postTokRes.json()) as Record<string, unknown>;
+        if (tokJson['token']) {
+          this.postToken = String(tokJson['token']);
+        }
+      }
+    } catch {
+      // Optional post-token step
+    }
+  }
+
+  private async authenticateHttpCgi(
+    analysis: ZltScriptAnalysis | null
+  ): Promise<{ok: boolean; error?: string}> {
+    if (!this.routerUrl) return {ok: false, error: 'Router URL is missing.'};
+
+    let preLoginToken = '';
+    let preLoginNote = '';
+    if (analysis?.preLoginTokenCall) {
+      const pre = analysis.preLoginTokenCall;
+      const tokenRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Referer: `${this.routerUrl}/index.html`,
+        },
+        body: JSON.stringify({
+          method: pre.method,
+          cmd: pre.cmd,
+          sessionId: pre.sessionId,
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+      const tokenRaw = await tokenRes.text();
+      preLoginNote = `token(cmd ${String(pre.cmd)}): ${formatHttpCgiResponseNote(tokenRaw, 120)}`;
+      try {
+        const tokenJson = JSON.parse(tokenRaw) as Record<string, unknown>;
+        if (tokenJson['token']) {
+          preLoginToken = String(tokenJson['token']);
+        } else if (
+          tokenJson['data'] &&
+          typeof tokenJson['data'] === 'object' &&
+          (tokenJson['data'] as Record<string, unknown>)['token']
+        ) {
+          preLoginToken = String((tokenJson['data'] as Record<string, unknown>)['token']);
+        }
+      } catch {
+        // Non-JSON token response
+      }
+    }
+
+    const clientSessionId = randomBytes(32).toString('hex');
+    const loginCmd = analysis?.loginCmd ?? 100;
+    const passField = analysis?.passwordField ?? 'passwd';
+    const passwordInput = preLoginToken ? `${preLoginToken}${this.password}` : this.password;
+    const encodedPass = hashPasswordForMode(passwordInput, analysis?.hashMode ?? null);
+
+    const loginPayload: Record<string, unknown> = {
+      method: 'POST',
+      cmd: loginCmd,
+      sessionId: clientSessionId,
+      username: 'admin',
+      [passField]: encodedPass,
+      ...(preLoginToken ? {token: preLoginToken} : {}),
+      ...(analysis?.includesLanguage ? {language: 'EN'} : {}),
+    };
+
+    const loginRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Referer: `${this.routerUrl}/index.html`,
+      },
+      body: JSON.stringify(loginPayload),
+      signal: AbortSignal.timeout(4000),
+    });
+    const setCookie = loginRes.headers.get('set-cookie');
+    if (setCookie) this.sessionCookie = setCookie.split(';')[0];
+
+    const rawText = await loginRes.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      return {
+        ok: false,
+        error: `Unexpected non-JSON response from /cgi-bin/http.cgi (HTTP ${loginRes.status}): ${formatHttpCgiResponseNote(rawText)}`,
+      };
+    }
+
+    if (json['sessionId']) {
+      this.sessionId = String(json['sessionId']);
+    } else if (
+      json['data'] &&
+      typeof json['data'] === 'object' &&
+      (json['data'] as Record<string, unknown>)['sessionId']
+    ) {
+      this.sessionId = String((json['data'] as Record<string, unknown>)['sessionId']);
+    } else {
+      this.sessionId = clientSessionId;
+    }
+
+    if (!loginRes.ok || isHttpCgiAuthFailure(json)) {
+      const prefix = preLoginNote ? `${preLoginNote} · ` : '';
+      return {
+        ok: false,
+        error: `${prefix}Router rejected login via /cgi-bin/http.cgi (cmd ${loginCmd}, field "${passField}", hash ${analysis?.hashMode ?? 'plain'}): ${formatHttpCgiResponseNote(rawText)}`,
+      };
+    }
+
+    if (analysis?.postLoginTokenCmd) {
+      await this.fetchPostLoginToken(analysis.postLoginTokenCmd);
+    }
+
+    return {ok: true};
+  }
+
+  async fetchTelemetry(
+    isRetry = false
+  ): Promise<{ok: true; data: ZltTelemetrySnapshot} | {ok: false; error: string}> {
     if (!this.connected || !this.routerUrl || !this.protocol) {
       return {ok: false, error: 'ZLT X17U bridge is not connected.'};
     }
@@ -1875,7 +2027,7 @@ export class ZltBridgeClient {
             samples.push({
               cmd: item.cmd,
               ok: true,
-              preview: formatHttpCgiResponseNote(item.rawText, 140),
+              preview: formatHttpCgiResponseNote(item.rawText, 260),
             });
           }
         }
@@ -1885,12 +2037,18 @@ export class ZltBridgeClient {
           cmdsSucceeded: okCount,
           cmdsAuthFailed: authFailCount,
           cmdsRejected: rejectedCount,
-          matchedKeys: Object.keys(merged).filter((k) => !k.startsWith('__')).slice(0, 70),
+          matchedKeys: Object.keys(merged).filter((k) => !k.startsWith('__')).slice(0, 120),
           samples,
         };
         this.lastDiagnostics = diagnostics;
 
-        if (okCount === 0 && authFailCount > 0) {
+        if (shouldTreatHttpCgiAsExpired(okCount, authFailCount)) {
+          if (!isRetry && !this.usedManualSession && this.password) {
+            const relogin = await this.authenticateHttpCgi(this.lastAnalysis);
+            if (relogin.ok) {
+              return this.fetchTelemetry(true);
+            }
+          }
           this.connected = false;
           this.sessionId = '';
           this.lastError = 'Router session expired (NO_AUTH). Reconnect to resume live telemetry.';

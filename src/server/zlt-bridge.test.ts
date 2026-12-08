@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import {
   analyzeZltScriptBundle,
   computeZltPasswordHash,
+  detectDeviceWifiBand,
   extractHtmlHints,
   extractViteChunkUrls,
   hashPasswordForMode,
   isHttpCgiAuthFailure,
   isHttpCgiSessionExpired,
   mergeHttpCgiChunk,
+  parseZltStationList,
   parseZltTelemetryPayload,
   sanitizeManualSessionId,
+  shouldTreatHttpCgiAsExpired,
   validateLocalRouterUrl,
 } from './zlt-bridge';
 
@@ -450,6 +453,72 @@ test('parseZltTelemetryPayload never treats UI option arrays (name/value) as con
   );
   assert.equal(wifiOffSnap.wifiEnabled, false);
 });
+
+test('detectDeviceWifiBand and parseZltStationList distinguish 2.4 GHz and 5 GHz across ZLT formats', () => {
+  assert.equal(detectDeviceWifiBand({band: '2G'}), '2.4 GHz');
+  assert.equal(detectDeviceWifiBand({connectType: 'wlan_2g'}), '2.4 GHz');
+  assert.equal(detectDeviceWifiBand({interface: 'ra0'}), '2.4 GHz');
+  assert.equal(detectDeviceWifiBand({channel: 6}), '2.4 GHz');
+  assert.equal(detectDeviceWifiBand({frequency: 2437}), '2.4 GHz');
+  assert.equal(detectDeviceWifiBand({band: '5G'}), '5 GHz');
+  assert.equal(detectDeviceWifiBand({channel: 149}), '5 GHz');
+
+  const devices = parseZltStationList([
+    {hostname: 'Phone', ipAddr: '192.168.1.20', macAddr: 'AA:11:22:33:44:01', connectType: '24G'},
+    {hostname: 'Laptop', ipAddr: '192.168.1.21', macAddr: 'AA:11:22:33:44:02', connectType: '5G'},
+  ]);
+  assert.equal(devices.length, 2);
+  assert.equal(devices[0].band, '2.4 GHz');
+  assert.equal(devices[1].band, '5 GHz');
+});
+
+test('shouldTreatHttpCgiAsExpired detects expired session even when public init endpoint returns OK', () => {
+  assert.equal(shouldTreatHttpCgiAsExpired(1, 18), true);
+  assert.equal(shouldTreatHttpCgiAsExpired(0, 1), true);
+  assert.equal(shouldTreatHttpCgiAsExpired(12, 0), false);
+  assert.equal(shouldTreatHttpCgiAsExpired(10, 1), false);
+});
+
+test('extractViteChunkUrls skips niche eSIM/APN/slice chunks and parseZltTelemetryPayload maps bps, battery_capacity, FREQ, and CELL_ID', () => {
+  const js = `
+    const deps = [
+      "/assets/simUnlock.3f47c494.js",
+      "/assets/esimManage.eba97a94.js",
+      "/assets/sliceConfiguration.574c728f.js",
+      "/assets/mainApn.fe45a5fe.js",
+      "/assets/wifiGeolocation.44a227c2.js",
+      "/assets/trafficSetting.7689eed6.js",
+      "/assets/connectedDevice.e0446910.js"
+    ];
+  `;
+  const urls = extractViteChunkUrls(js, '/assets/index.8746195b.js', 'http://192.168.1.1');
+  assert.equal(urls.some((u) => u.includes('esimManage') || u.includes('simUnlock') || u.includes('mainApn')), false);
+  assert.equal(urls.includes('http://192.168.1.1/assets/trafficSetting.7689eed6.js'), true);
+  assert.equal(urls.includes('http://192.168.1.1/assets/connectedDevice.e0446910.js'), true);
+
+  const snap = parseZltTelemetryPayload(
+    {
+      success: true,
+      dl_bps: 11_500_000,
+      ul_bps: 2_300_000,
+      battery_capacity: 76,
+      charging_flag: '1',
+      CELL_ID: 'EDE8616',
+      FREQ: '3500',
+    },
+    'http://192.168.1.1',
+    'http-cgi'
+  );
+  assert.equal(snap.hasLiveTraffic, true);
+  assert.equal(snap.downloadMbps, 11.5);
+  assert.equal(snap.uploadMbps, 2.3);
+  assert.equal(snap.hasLiveBattery, true);
+  assert.equal(snap.batteryPercent, 76);
+  assert.equal(snap.batteryCharging, true);
+  assert.equal(snap.towerId, 'EDE8616');
+  assert.equal(snap.frequencyMhz, 3500);
+});
+
 
 
 
