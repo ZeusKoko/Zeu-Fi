@@ -390,16 +390,67 @@ test('extractViteChunkUrls skips i18n language bundles and adguard/openvpn/vlan 
       "/assets/adguardHome.ea9a6851.js",
       "/assets/openvpnClient.1ffcf855.js",
       "/assets/vlanSettings.270170ce.js",
+      "/assets/vxLanSettings.d1fb453d.js",
       "/assets/HomeOverview.a1b2c3d4.js",
       "/assets/BatteryMonitor.e5f6a7b8.js"
     ];
   `;
   const urls = extractViteChunkUrls(js, '/assets/index.8746195b.js', 'http://192.168.1.1');
   assert.equal(urls.some((u) => u.includes('/ar.') || u.includes('/sm.')), false);
-  assert.equal(urls.some((u) => u.includes('adguard') || u.includes('openvpn') || u.includes('vlan')), false);
+  assert.equal(
+    urls.some((u) => u.includes('adguard') || u.includes('openvpn') || u.includes('vlan') || u.includes('vxLan')),
+    false
+  );
   assert.equal(urls.includes('http://192.168.1.1/assets/HomeOverview.a1b2c3d4.js'), true);
   assert.equal(urls.includes('http://192.168.1.1/assets/BatteryMonitor.e5f6a7b8.js'), true);
 });
+
+test('parseZltTelemetryPayload never treats UI option arrays (name/value) as connected devices and maps 1085/1081 Wi-Fi switches', () => {
+  const optionEntries = Array.from({length: 50}, (_, i) => ({
+    name: `Option ${i}`,
+    value: String(i),
+  }));
+  const merged: Record<string, unknown> = {};
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    cmd: 1085,
+    realDevice5g: 'ZLT X17U',
+    wifiOpen_24: '1',
+    wifiOpen_5: '1',
+  });
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    cmd: 1081,
+    wLan2g_switch: '0',
+    wLan5g_switch: '1',
+  });
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    cmd: 1086,
+    wlan_2g: [{wifiWorkMode: [{name: '11b only', value: '0'}]}],
+    list: optionEntries,
+  });
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    cmd: 309,
+    dataList: [],
+  });
+
+  const snap = parseZltTelemetryPayload(merged, 'http://192.168.1.1', 'http-cgi');
+  assert.equal(snap.model, 'ZLT X17U');
+  assert.equal(snap.wifiEnabled, true);
+  assert.equal(snap.hasLiveDevices, false);
+  assert.equal(snap.devices.length, 0);
+
+  // When both switches are '0', wifiEnabled must be false
+  const wifiOffSnap = parseZltTelemetryPayload(
+    {success: true, cmd: 1081, wLan2g_switch: '0', wLan5g_switch: '0'},
+    'http://192.168.1.1',
+    'http-cgi'
+  );
+  assert.equal(wifiOffSnap.wifiEnabled, false);
+});
+
 
 
 
