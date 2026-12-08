@@ -25,7 +25,11 @@ import {
   isDeviceOnlineUnderSettings,
   round1,
 } from '../logic/router-engine';
-import type {RouterProbeReport, ZltTelemetrySnapshot} from '../../server/zlt-bridge';
+import type {
+  RouterProbeReport,
+  ZltTelemetryDiagnostics,
+  ZltTelemetrySnapshot,
+} from '../../server/zlt-bridge';
 
 const STORAGE_KEY = 'airtel_5g_router_state_v1';
 
@@ -70,7 +74,9 @@ export class RouterState {
   readonly bridgeProbing = signal<boolean>(false);
   readonly bridgeRouterUrl = signal<string>('http://192.168.1.1');
   readonly bridgeError = signal<string | null>(null);
+  readonly bridgeWarning = signal<string | null>(null);
   readonly bridgeProbeReport = signal<RouterProbeReport | null>(null);
+  readonly bridgeDiagnostics = signal<ZltTelemetryDiagnostics | null>(null);
   readonly bridgeLiveDownloadMbps = signal<number | null>(null);
   readonly bridgeLiveUploadMbps = signal<number | null>(null);
 
@@ -283,6 +289,8 @@ export class RouterState {
     this.bridgeLiveDownloadMbps.set(null);
     this.bridgeLiveUploadMbps.set(null);
     this.bridgeError.set(null);
+    this.bridgeWarning.set(null);
+    this.bridgeDiagnostics.set(null);
     this.showToast('Switched back to Demo Simulation mode');
   }
 
@@ -300,6 +308,8 @@ export class RouterState {
           this.bridgeConnected.set(false);
           this.bridgeLiveDownloadMbps.set(null);
           this.bridgeLiveUploadMbps.set(null);
+          this.bridgeDiagnostics.set(null);
+          this.bridgeWarning.set(null);
           this.bridgeError.set(
             payload.error ?? 'Router session expired. Reconnect to resume live telemetry.'
           );
@@ -309,17 +319,34 @@ export class RouterState {
       }
 
       const t = payload.telemetry;
-      this.bridgeLiveDownloadMbps.set(t.downloadMbps);
-      this.bridgeLiveUploadMbps.set(t.uploadMbps);
+      this.bridgeDiagnostics.set(t.diagnostics ?? null);
+
+      const anyLiveTelemetry =
+        t.hasLiveTraffic || t.hasLiveSignal || t.hasLiveDevices || t.hasLiveBattery;
+      if (!anyLiveTelemetry) {
+        this.bridgeWarning.set(
+          'Authenticated with ZLT X17U, but live speed/device/signal fields were not present in the queried endpoints yet. Check Live Poll Diagnostics below.'
+        );
+      } else {
+        this.bridgeWarning.set(null);
+      }
+
+      if (t.hasLiveTraffic) {
+        this.bridgeLiveDownloadMbps.set(t.downloadMbps);
+        this.bridgeLiveUploadMbps.set(t.uploadMbps);
+      } else {
+        this.bridgeLiveDownloadMbps.set(null);
+        this.bridgeLiveUploadMbps.set(null);
+      }
 
       this.signalMetrics.update((m) => ({
         ...m,
         routerModel: t.model,
         softwareVersion: t.softwareVersion,
-        rsrpDbm: t.rsrpDbm,
-        sinrDb: t.sinrDb,
-        rsrqDb: t.rsrqDb,
-        nrBand: t.nrBand,
+        rsrpDbm: t.hasLiveSignal ? t.rsrpDbm : m.rsrpDbm,
+        sinrDb: t.hasLiveSignal ? t.sinrDb : m.sinrDb,
+        rsrqDb: t.hasLiveSignal ? t.rsrqDb : m.rsrqDb,
+        nrBand: t.hasLiveSignal ? t.nrBand : m.nrBand,
         monthlyUsedGb: t.monthlyUsedGb > 0 ? t.monthlyUsedGb : m.monthlyUsedGb,
       }));
 
@@ -331,7 +358,7 @@ export class RouterState {
         networkMode: t.networkMode,
       }));
 
-      if (t.batteryPercent !== null) {
+      if (t.hasLiveBattery && t.batteryPercent !== null) {
         this.battery.update((b) => ({
           ...b,
           levelPercent: t.batteryPercent ?? b.levelPercent,
@@ -339,7 +366,7 @@ export class RouterState {
         }));
       }
 
-      if (t.devices.length > 0) {
+      if (t.hasLiveDevices) {
         this.devices.set(t.devices);
       }
     } catch {

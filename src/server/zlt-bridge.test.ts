@@ -238,12 +238,55 @@ test('mergeHttpCgiChunk merges array device responses and nested sub-objects for
 
 test('extractViteChunkUrls filters vendor chunks and prioritizes telemetry/status chunks', () => {
   const sampleJs = `
-    const deps = ["assets/vue-vendor.a1b2c3d4.js", "assets/echarts.11223344.js", "assets/HomeStatus.99aabbcc.js", "./WifiSettings.deadbeef.js", "assets/About.12345678.js"];
+    const deps = ["assets/vue-vendor.a1b2c3d4.js", "assets/echarts.11223344.js", "assets/HomeStatus.99aabbcc.js", "./WifiSettings-deadbeef.js", "assets/About.12345678.js"];
   `;
   const urls = extractViteChunkUrls(sampleJs, '/assets/index.8746195b.js', 'http://192.168.1.1');
   assert.equal(urls.some((u) => u.includes('vue-vendor')), false);
   assert.equal(urls.some((u) => u.includes('echarts')), false);
   assert.equal(urls.includes('http://192.168.1.1/assets/HomeStatus.99aabbcc.js'), true);
-  assert.equal(urls.includes('http://192.168.1.1/assets/WifiSettings.deadbeef.js'), true);
+  assert.equal(urls.includes('http://192.168.1.1/assets/WifiSettings-deadbeef.js'), true);
 });
+
+test('analyzeZltScriptBundle resolves variable-bound UUIDs and postQueryCmds', () => {
+  const js = `
+    const CMD_SIGNAL = "11112222-3333-4444-5555-666677778888";
+    const getSignal = () => Request.request_get(CMD_SIGNAL).then(r => r.data.rsrp);
+    const getStaList = () => Request.request_post("99998888-7777-6666-5555-444433332222", { page: 1 });
+  `;
+  const analysis = analyzeZltScriptBundle(js, '/assets/index.js');
+  assert.equal(analysis.statusCmds.includes('11112222-3333-4444-5555-666677778888'), true);
+  assert.equal(analysis.postQueryCmds.includes('99998888-7777-6666-5555-444433332222'), true);
+});
+
+test('parseZltTelemetryPayload reports hasLive* flags accurately and parses unit strings and multi-band arrays', () => {
+  const emptyParsed = parseZltTelemetryPayload({success: true, data: {}}, 'http://192.168.1.1', 'http-cgi');
+  assert.equal(emptyParsed.hasLiveTraffic, false);
+  assert.equal(emptyParsed.hasLiveSignal, false);
+  assert.equal(emptyParsed.hasLiveDevices, false);
+  assert.equal(emptyParsed.hasLiveBattery, false);
+
+  const unitParsed = parseZltTelemetryPayload(
+    {
+      success: true,
+      data: {
+        dlSpeed: '12.4 Mbps',
+        ulSpeed: '3200 Kbps',
+        nr5g: {rsrp: '-77 dBm', sinr: '25 dB'},
+        wifi2g: [{hostName: 'SmartPlug', macAddr: 'AA:11:22:33:44:55', ipAddr: '192.168.1.50', band: '2.4G'}],
+        wifi5g: [{hostName: 'MacBook', macAddr: 'BB:11:22:33:44:55', ipAddr: '192.168.1.51', band: '5G'}],
+      },
+    },
+    'http://192.168.1.1',
+    'http-cgi'
+  );
+  assert.equal(unitParsed.hasLiveTraffic, true);
+  assert.equal(unitParsed.downloadMbps, 12.4);
+  assert.equal(unitParsed.uploadMbps, 3.2);
+  assert.equal(unitParsed.hasLiveSignal, true);
+  assert.equal(unitParsed.rsrpDbm, -77);
+  assert.equal(unitParsed.sinrDb, 25);
+  assert.equal(unitParsed.hasLiveDevices, true);
+  assert.equal(unitParsed.devices.length, 2);
+});
+
 

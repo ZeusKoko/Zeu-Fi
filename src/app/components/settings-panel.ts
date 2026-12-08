@@ -240,6 +240,31 @@ import {
           </p>
         }
 
+        @if (state.bridgeWarning(); as warn) {
+          <p class="mt-3 text-xs text-[#8A4B08] break-words">
+            {{ warn }}
+          </p>
+        }
+
+        @if (state.bridgeDiagnostics(); as diag) {
+          <div class="mt-3 p-3 rounded-xl bg-[#FFFCE1] border border-[#E6DEC6] text-[11px] font-mono text-[#57524A] space-y-1">
+            <p class="font-semibold text-[#1F1D1A]">
+              Live Poll Diagnostics: {{ diag.cmdsSucceeded }}/{{ diag.cmdsQueried.length }} endpoints OK
+              @if (diag.cmdsAuthFailed > 0) {
+                <span class="text-[#9E2A1C]"> · {{ diag.cmdsAuthFailed }} NO_AUTH</span>
+              }
+            </p>
+            @if (diag.matchedKeys.length > 0) {
+              <p class="break-all">Fields: {{ diag.matchedKeys.join(', ') }}</p>
+            }
+            @for (sample of diag.samples; track sample.cmd) {
+              <p class="break-all text-[#766F64]">
+                [{{ sample.ok ? 'OK' : 'ERR' }}] {{ sample.cmd }} → {{ sample.preview }}
+              </p>
+            }
+          </div>
+        }
+
         @if (state.bridgeProbeReport(); as report) {
           <div class="mt-4 pt-4 border-t border-[#E6DEC6] text-xs space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -283,11 +308,19 @@ import {
 
             @if (report.scriptAnalysis; as sa) {
               <p class="text-[#57524A] font-mono break-all">
-                Detected auth schema: cmd={{ sa.loginCmd ?? 'unknown' }}, field={{ sa.passwordField ?? 'unknown' }}, hash={{ sa.hashMode ?? 'plain' }}
+                Detected auth schema: cmd={{ sa.loginCmd ?? 'unknown' }}, field={{ sa.passwordField ?? 'unknown' }}, hash={{ sa.hashMode ?? 'plain' }}, getMethod={{ sa.requestGetMethod }}
                 @if (sa.statusCmds.length > 0) {
                   <span> · statusCmds=[{{ sa.statusCmds.join(', ') }}]</span>
                 }
+                @if (sa.postQueryCmds.length > 0) {
+                  <span> · postQueryCmds=[{{ sa.postQueryCmds.join(', ') }}]</span>
+                }
               </p>
+              @if (sa.scannedScripts.length > 1) {
+                <p class="text-[#766F64] font-mono break-all text-[11px]">
+                  Scanned chunks ({{ sa.scannedScripts.length }}): {{ sa.scannedScripts.join(', ') }}
+                </p>
+              }
               @for (snip of sa.snippets; track $index) {
                 <p class="text-[#766F64] font-mono break-all text-[11px]">
                   Script hint {{ $index + 1 }}: {{ snip }}
