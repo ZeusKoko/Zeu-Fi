@@ -10,26 +10,26 @@ import {generateSvgChartPaths} from '../logic/router-engine';
   template: `
     <section
       aria-label="Real-time Bandwidth History"
-      class="bg-[#FFFDF5] border border-[#E6DEC6] rounded-2xl p-6 flex flex-col justify-between h-full"
+      class="nb-card p-6 flex flex-col justify-between h-full"
     >
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p class="text-xs font-medium text-[#57524A]">
+          <p class="text-xs font-semibold text-[#57524A]">
             Bandwidth Timeline · 15 Mbps Plan Ceiling
           </p>
-          <h2 class="text-xl font-semibold text-[#1F1D1A] mt-1">
+          <h2 class="text-xl font-extrabold tracking-tight text-[#1F1D1A] mt-1">
             Live Traffic Monitor
           </h2>
         </div>
 
         <div class="flex items-center gap-3">
-          <div class="flex items-center gap-4 text-xs text-[#57524A]">
+          <div class="flex items-center gap-4 text-xs font-semibold text-[#1F1D1A]">
             <span class="inline-flex items-center gap-1.5">
-              <span class="w-3 h-1 rounded-full bg-[#1F1D1A]"></span>
+              <span class="w-3.5 h-1.5 bg-[#1F1D1A]"></span>
               Download
             </span>
             <span class="inline-flex items-center gap-1.5">
-              <span class="w-3 h-1 rounded-full bg-[#FFBE91]"></span>
+              <span class="w-3.5 h-1.5 border border-[#1F1D1A] bg-[#FFBE91]"></span>
               Upload
             </span>
           </div>
@@ -37,7 +37,7 @@ import {generateSvgChartPaths} from '../logic/router-engine';
           <button
             type="button"
             (click)="state.toggleTelemetryPause()"
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E6DEC6] bg-[#FFFCE1] hover:bg-[#FFDDB0]/50 text-xs font-medium text-[#1F1D1A] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            class="nb-btn-sm inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FFDDB0] hover:bg-[#FFBE91] text-xs font-bold text-[#1F1D1A] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <mat-icon class="!text-[16px] !w-[16px] !h-[16px] leading-none">
               {{ state.telemetryPaused() ? 'play_arrow' : 'pause' }}
@@ -48,16 +48,16 @@ import {generateSvgChartPaths} from '../logic/router-engine';
       </div>
 
       <!-- Hover Readout Strip -->
-      <div class="mt-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#CFEBFF]/35 border border-[#C5E2F8] text-xs">
+      <div class="mt-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#CFEBFF] border-2 border-[#1F1D1A] text-xs">
         @if (hoveredSample(); as sample) {
-          <span class="font-medium text-[#0C3B5E]">Sample #{{ sample.label }}</span>
+          <span class="font-bold text-[#1F1D1A]">Sample #{{ sample.label }}</span>
           <div class="flex items-center gap-4 font-mono tabular-nums text-[#1F1D1A]">
             <span>Down: <strong>{{ sample.downloadMbps.toFixed(1) }} Mbps</strong></span>
             <span>Up: <strong>{{ sample.uploadMbps.toFixed(1) }} Mbps</strong></span>
             <span>Ping: <strong>{{ sample.pingMs }} ms</strong></span>
           </div>
         } @else {
-          <span class="font-medium text-[#0C3B5E]">
+          <span class="font-bold text-[#1F1D1A]">
             {{ state.telemetryPaused() ? 'Telemetry paused' : 'Streaming 1.5s samples' }}
           </span>
           <div class="flex items-center gap-4 font-mono tabular-nums text-[#1F1D1A]">
@@ -77,12 +77,12 @@ import {generateSvgChartPaths} from '../logic/router-engine';
         >
           <defs>
             <linearGradient id="dlAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stop-color="#CFEBFF" stop-opacity="0.75" />
-              <stop offset="100%" stop-color="#CFEBFF" stop-opacity="0.05" />
+              <stop offset="0%" stop-color="#CFEBFF" stop-opacity="0.9" />
+              <stop offset="100%" stop-color="#CFEBFF" stop-opacity="0.15" />
             </linearGradient>
             <linearGradient id="ulAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stop-color="#FFBE91" stop-opacity="0.45" />
-              <stop offset="100%" stop-color="#FFBE91" stop-opacity="0.04" />
+              <stop offset="0%" stop-color="#FFBE91" stop-opacity="0.65" />
+              <stop offset="100%" stop-color="#FFBE91" stop-opacity="0.12" />
             </linearGradient>
           </defs>
 
@@ -93,15 +93,15 @@ import {generateSvgChartPaths} from '../logic/router-engine';
               [attr.y1]="tick.y"
               x2="552"
               [attr.y2]="tick.y"
-              [attr.stroke]="tick.mbps === 15 ? '#D48A5A' : '#E6DEC6'"
-              [attr.stroke-dasharray]="tick.mbps === 15 ? '5 4' : 'none'"
-              stroke-width="1"
+              [attr.stroke]="tick.mbps === 15 ? '#C45B20' : '#D4CCB4'"
+              [attr.stroke-dasharray]="tick.mbps === 15 ? '6 4' : 'none'"
+              [attr.stroke-width]="tick.mbps === 15 || tick.mbps === 0 ? 1.5 : 1"
             />
             <text
               x="28"
               [attr.y]="tick.y + 3"
               text-anchor="end"
-              class="fill-[#766F64] text-[10px] font-mono"
+              class="fill-[#1F1D1A] text-[10px] font-mono font-bold"
             >
               {{ tick.mbps }}
             </text>
@@ -112,7 +112,7 @@ import {generateSvgChartPaths} from '../logic/router-engine';
             x="550"
             y="12"
             text-anchor="end"
-            class="fill-[#8F4A1E] text-[10px] font-medium"
+            class="fill-[#9C4215] text-[10px] font-bold"
           >
             15 Mbps Plan Cap
           </text>
@@ -123,7 +123,7 @@ import {generateSvgChartPaths} from '../logic/router-engine';
             [attr.d]="downloadPaths().linePath"
             fill="none"
             stroke="#1F1D1A"
-            stroke-width="2.25"
+            stroke-width="2.75"
             stroke-linecap="round"
           />
 
@@ -132,8 +132,8 @@ import {generateSvgChartPaths} from '../logic/router-engine';
           <path
             [attr.d]="uploadPaths().linePath"
             fill="none"
-            stroke="#E28447"
-            stroke-width="2"
+            stroke="#D96B27"
+            stroke-width="2.25"
             stroke-linecap="round"
           />
 
@@ -142,10 +142,10 @@ import {generateSvgChartPaths} from '../logic/router-engine';
             <circle
               [attr.cx]="pt.x"
               [attr.cy]="pt.y"
-              [attr.r]="hoveredIndex() === $index ? 5 : 3"
-              [attr.fill]="hoveredIndex() === $index ? '#FFBE91' : '#1F1D1A'"
-              stroke="#FFFDF5"
-              stroke-width="1.5"
+              [attr.r]="hoveredIndex() === $index ? 5.5 : 3.5"
+              [attr.fill]="hoveredIndex() === $index ? '#FFBE91' : '#FFFDF7'"
+              stroke="#1F1D1A"
+              stroke-width="2"
               class="transition-all duration-150 cursor-pointer"
               (mouseenter)="hoveredIndex.set($index)"
               (mouseleave)="hoveredIndex.set(null)"
@@ -155,15 +155,15 @@ import {generateSvgChartPaths} from '../logic/router-engine';
       </div>
 
       <!-- Plan Allocation Strip -->
-      <div class="mt-3 pt-4 border-t border-[#E6DEC6] flex flex-wrap items-center justify-between gap-4 text-xs text-[#57524A]">
+      <div class="mt-3 pt-4 border-t-2 border-[#1F1D1A] flex flex-wrap items-center justify-between gap-4 text-xs font-semibold text-[#57524A]">
         <span>
           Monthly Usage:
-          <strong class="text-[#1F1D1A] font-mono tabular-nums">{{ state.signalMetrics().monthlyUsedGb.toFixed(1) }} GB</strong>
+          <strong class="text-[#1F1D1A] font-mono font-bold tabular-nums">{{ state.signalMetrics().monthlyUsedGb.toFixed(1) }} GB</strong>
           · Unlimited Quota
         </span>
         <span>
           Billing Reset in
-          <strong class="text-[#1F1D1A] font-mono tabular-nums">{{ state.signalMetrics().billingCycleDaysLeft }} days</strong>
+          <strong class="text-[#1F1D1A] font-mono font-bold tabular-nums">{{ state.signalMetrics().billingCycleDaysLeft }} days</strong>
         </span>
       </div>
     </section>

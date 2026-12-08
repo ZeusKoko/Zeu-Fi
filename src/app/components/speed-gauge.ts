@@ -10,14 +10,14 @@ import {clamp} from '../logic/router-engine';
   template: `
     <section
       aria-label="Current Speed and Plan Throughput"
-      class="bg-[#FFFDF5] border border-[#E6DEC6] rounded-2xl p-6 flex flex-col justify-between h-full"
+      class="nb-card p-6 flex flex-col justify-between h-full"
     >
       <div class="flex items-start justify-between gap-4">
         <div>
-          <p class="text-xs font-medium text-[#57524A] whitespace-nowrap">
+          <p class="text-xs font-semibold text-[#57524A] whitespace-nowrap">
             Unlimited 5G · 15 Mbps Plan
           </p>
-          <h2 class="text-xl font-semibold text-[#1F1D1A] mt-1">
+          <h2 class="text-xl font-extrabold tracking-tight text-[#1F1D1A] mt-1">
             Current Speed
           </h2>
         </div>
@@ -26,12 +26,10 @@ import {clamp} from '../logic/router-engine';
           type="button"
           (click)="state.runSpeedTest()"
           [disabled]="isTesting()"
-          class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F1D1A] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-          [class.bg-[#1F1D1A]]="!isTesting()"
-          [class.text-[#FFFCE1]]="!isTesting()"
-          [class.hover:bg-[#35312C]]="!isTesting()"
+          class="nb-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F1D1A] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          [class.bg-[#FFBE91]]="!isTesting()"
+          [class.text-[#1F1D1A]]="true"
           [class.bg-[#FFDDB0]]="isTesting()"
-          [class.text-[#1F1D1A]]="isTesting()"
         >
           <mat-icon class="!text-[18px] !w-[18px] !h-[18px] leading-none">
             {{ isTesting() ? 'sync' : 'speed' }}
@@ -40,7 +38,7 @@ import {clamp} from '../logic/router-engine';
         </button>
       </div>
 
-      <!-- Animated SVG Semi-Circular Gauge -->
+      <!-- Animated SVG Semi-Circular Neo-Brutalist Gauge -->
       <div class="relative flex flex-col items-center justify-center my-4">
         <svg
           viewBox="0 0 280 165"
@@ -51,16 +49,25 @@ import {clamp} from '../logic/router-engine';
           <defs>
             <linearGradient id="speedArcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stop-color="#CFEBFF" />
-              <stop offset="55%" stop-color="#FFDDB0" />
+              <stop offset="52%" stop-color="#FFDDB0" />
               <stop offset="100%" stop-color="#FFBE91" />
             </linearGradient>
           </defs>
+
+          <!-- Outer Bold Charcoal Frame -->
+          <path
+            d="M 30 140 A 110 110 0 0 1 250 140"
+            fill="none"
+            stroke="#1F1D1A"
+            stroke-width="24"
+            stroke-linecap="round"
+          />
 
           <!-- Background Track Arc -->
           <path
             d="M 30 140 A 110 110 0 0 1 250 140"
             fill="none"
-            stroke="#F2EBD5"
+            stroke="#FFFCE1"
             stroke-width="18"
             stroke-linecap="round"
           />
@@ -78,10 +85,10 @@ import {clamp} from '../logic/router-engine';
           />
 
           <!-- Scale Labels (0, 5, 10, 15 Mbps) -->
-          <text x="26" y="158" class="fill-[#766F64] text-[10px] font-mono" text-anchor="middle">0</text>
-          <text x="64" y="64" class="fill-[#766F64] text-[10px] font-mono" text-anchor="middle">5</text>
-          <text x="216" y="64" class="fill-[#766F64] text-[10px] font-mono" text-anchor="middle">10</text>
-          <text x="254" y="158" class="fill-[#1F1D1A] text-[10px] font-mono font-semibold" text-anchor="middle">15</text>
+          <text x="24" y="160" class="fill-[#1F1D1A] text-[11px] font-mono font-bold" text-anchor="middle">0</text>
+          <text x="64" y="60" class="fill-[#1F1D1A] text-[11px] font-mono font-bold" text-anchor="middle">5</text>
+          <text x="216" y="60" class="fill-[#1F1D1A] text-[11px] font-mono font-bold" text-anchor="middle">10</text>
+          <text x="256" y="160" class="fill-[#1F1D1A] text-[11px] font-mono font-bold" text-anchor="middle">15</text>
 
           <!-- Needle Indicator -->
           <g
@@ -93,13 +100,13 @@ import {clamp} from '../logic/router-engine';
               x1="140"
               y1="140"
               x2="140"
-              y2="54"
+              y2="52"
               stroke="#1F1D1A"
-              stroke-width="2.5"
+              stroke-width="3.5"
               stroke-linecap="round"
             />
-            <circle cx="140" cy="140" r="6" fill="#1F1D1A" />
-            <circle cx="140" cy="140" r="2.5" fill="#FFBE91" />
+            <circle cx="140" cy="140" r="8" fill="#1F1D1A" />
+            <circle cx="140" cy="140" r="3" fill="#FFBE91" />
           </g>
         </svg>
 
@@ -107,13 +114,13 @@ import {clamp} from '../logic/router-engine';
           <div class="flex items-baseline justify-center gap-1.5">
             <span
               data-testid="live-download-mbps"
-              class="text-4xl font-bold tracking-tight text-[#1F1D1A] font-mono tabular-nums"
+              class="text-4xl font-extrabold tracking-tight text-[#1F1D1A] font-mono tabular-nums"
             >
               {{ state.displayedDownloadMbps().toFixed(1) }}
             </span>
-            <span class="text-sm font-medium text-[#57524A]">Mbps</span>
+            <span class="text-sm font-bold text-[#57524A]">Mbps</span>
           </div>
-          <p class="text-xs text-[#57524A] mt-1 tabular-nums">
+          <p class="text-xs font-semibold text-[#57524A] mt-1 tabular-nums">
             {{ utilizationPercent() }}% of {{ state.throughput().capMbps.toFixed(0) }} Mbps plan ceiling
             @if (state.settings().dataSaverEnabled) {
               <span>· Data Saver Cap</span>
@@ -124,14 +131,14 @@ import {clamp} from '../logic/router-engine';
 
       <!-- Speed Test Progress Bar (active during test) -->
       @if (state.speedTestPhase() !== 'idle') {
-        <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-[#CFEBFF]/50 border border-[#B2D9F7]">
-          <div class="flex items-center justify-between text-xs font-medium text-[#0C3B5E] mb-1.5">
+        <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-[#CFEBFF] border-2 border-[#1F1D1A]">
+          <div class="flex items-center justify-between text-xs font-bold text-[#1F1D1A] mb-1.5">
             <span>{{ phaseDescription() }}</span>
             <span class="font-mono tabular-nums">{{ state.speedTestProgress() }}%</span>
           </div>
-          <div class="w-full h-1.5 bg-white/80 rounded-full overflow-hidden">
+          <div class="w-full h-2.5 bg-[#FFFCE1] border-2 border-[#1F1D1A] rounded-md overflow-hidden">
             <div
-              class="h-full bg-[#1F1D1A] rounded-full transition-all duration-200"
+              class="h-full bg-[#FFBE91] transition-all duration-200"
               [style.width.%]="state.speedTestProgress()"
             ></div>
           </div>
@@ -139,23 +146,23 @@ import {clamp} from '../logic/router-engine';
       }
 
       <!-- Bottom Telemetry Row -->
-      <div class="grid grid-cols-3 gap-3 pt-4 border-t border-[#E6DEC6]">
+      <div class="grid grid-cols-3 gap-3 pt-4 border-t-2 border-[#1F1D1A]">
         <div>
-          <p class="text-xs text-[#57524A]">Upload</p>
-          <p class="text-base font-semibold text-[#1F1D1A] font-mono tabular-nums mt-0.5">
-            {{ state.displayedUploadMbps().toFixed(1) }} <span class="text-xs font-normal text-[#57524A]">Mbps</span>
+          <p class="text-xs font-semibold text-[#57524A]">Upload</p>
+          <p class="text-base font-extrabold text-[#1F1D1A] font-mono tabular-nums mt-0.5">
+            {{ state.displayedUploadMbps().toFixed(1) }} <span class="text-xs font-semibold text-[#57524A]">Mbps</span>
           </p>
         </div>
         <div>
-          <p class="text-xs text-[#57524A]">Ping</p>
-          <p class="text-base font-semibold text-[#1F1D1A] font-mono tabular-nums mt-0.5">
-            {{ activePing() }} <span class="text-xs font-normal text-[#57524A]">ms</span>
+          <p class="text-xs font-semibold text-[#57524A]">Ping</p>
+          <p class="text-base font-extrabold text-[#1F1D1A] font-mono tabular-nums mt-0.5">
+            {{ activePing() }} <span class="text-xs font-semibold text-[#57524A]">ms</span>
           </p>
         </div>
         <div>
-          <p class="text-xs text-[#57524A]">Plan Limit</p>
-          <p class="text-base font-semibold text-[#1F1D1A] font-mono tabular-nums mt-0.5">
-            15.0 <span class="text-xs font-normal text-[#57524A]">Mbps</span>
+          <p class="text-xs font-semibold text-[#57524A]">Plan Limit</p>
+          <p class="text-base font-extrabold text-[#1F1D1A] font-mono tabular-nums mt-0.5">
+            15.0 <span class="text-xs font-semibold text-[#57524A]">Mbps</span>
           </p>
         </div>
       </div>

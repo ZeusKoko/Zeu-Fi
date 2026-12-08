@@ -1,48 +1,49 @@
-<div class="min-h-screen bg-[#FFFCE1] text-[#1F1D1A] flex flex-col lg:flex-row">
-  <!-- Desktop Sidebar (248px) -->
+<div class="min-h-screen text-[#1F1D1A] flex flex-col lg:flex-row">
+  <!-- Desktop Sidebar (260px) -->
   <aside
     aria-label="Router Navigation"
-    class="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between border-r border-[#E6DEC6] bg-[#FFFDF4] p-5"
+    class="hidden lg:flex lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:w-[260px] lg:shrink-0 lg:flex-col lg:justify-between border-r-2 border-[#1F1D1A] bg-[#FFDDB0] p-5"
   >
     <div>
       <!-- Brand Zone -->
-      <div class="flex items-center gap-3 pb-5 border-b border-[#E6DEC6]">
-        <div class="w-10 h-10 rounded-xl bg-[#FFBE91] border border-[#E2A56B] flex items-center justify-center shrink-0">
-          <mat-icon class="!text-[22px] !w-[22px] !h-[22px] text-[#1F1D1A]">router</mat-icon>
-        </div>
-        <div class="min-w-0">
-          <p class="font-display text-base font-bold text-[#1F1D1A] whitespace-nowrap truncate">
-            Airtel 5G
-          </p>
-          <p class="text-xs text-[#57524A] whitespace-nowrap truncate">
-            15 Mbps Unlimited
-          </p>
+      <div class="pb-5 border-b-2 border-[#1F1D1A]">
+        <div class="bg-transparent px-1 py-0.5 flex items-center justify-center">
+          <img
+            src="/assets/aistudio/Zeu-Fi_Router_Logo_Splash_fa1b5d57.png"
+            alt="Zeu-Fi Router Logo"
+            referrerpolicy="no-referrer"
+            class="h-14 w-auto object-contain mx-auto block mix-blend-multiply"
+          />
         </div>
       </div>
 
       <!-- Primary Nav -->
-      <nav class="mt-5 space-y-1" aria-label="Main sections">
+      <nav class="mt-5 space-y-2" aria-label="Main sections">
         @for (item of navItems; track item.id) {
           <button
             type="button"
             (click)="selectTab(item.id)"
             [attr.aria-current]="state.activeTab() === item.id ? 'page' : null"
-            class="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F1D1A]"
-            [class.bg-[#FFDDB0]]="state.activeTab() === item.id"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F1D1A]"
+            [class.bg-[#FFBE91]]="state.activeTab() === item.id"
             [class.text-[#1F1D1A]]="state.activeTab() === item.id"
-            [class.font-semibold]="state.activeTab() === item.id"
-            [class.text-[#57524A]]="state.activeTab() !== item.id"
+            [class.font-bold]="state.activeTab() === item.id"
+            [class.border-2]="true"
+            [class.border-[#1F1D1A]]="state.activeTab() === item.id"
+            [class.shadow-[3px_3px_0px_#1F1D1A]]="state.activeTab() === item.id"
+            [class.border-transparent]="state.activeTab() !== item.id"
+            [class.font-semibold]="state.activeTab() !== item.id"
             [class.hover:bg-[#FFFCE1]]="state.activeTab() !== item.id"
-            [class.hover:text-[#1F1D1A]]="state.activeTab() !== item.id"
+            [class.hover:border-[#1F1D1A]]="state.activeTab() !== item.id"
           >
             <span class="flex items-center gap-3">
-              <mat-icon class="!text-[19px] !w-[19px] !h-[19px] leading-none">
+              <mat-icon class="!text-[20px] !w-[20px] !h-[20px] leading-none">
                 {{ item.icon }}
               </mat-icon>
               <span>{{ item.label }}</span>
             </span>
             @if (item.id === 'devices') {
-              <span class="text-xs font-mono tabular-nums text-[#57524A]">
+              <span class="px-2 py-0.5 rounded-md border-2 border-[#1F1D1A] bg-[#FFFCE1] text-xs font-mono font-bold tabular-nums text-[#1F1D1A]">
                 {{ state.activeDevices().length }}
               </span>
             }
@@ -51,42 +52,104 @@
       </nav>
     </div>
 
-    <!-- Hardware Summary & Quick Radio Toggles -->
-    <div class="pt-5 border-t border-[#E6DEC6] space-y-3">
-      <div class="rounded-xl bg-[#CFEBFF]/45 border border-[#B2D9F7] p-3.5">
-        <p class="text-xs font-medium text-[#0C3B5E] truncate">
+    <!-- Zeu-Bots Crew & Hardware Summary -->
+    <div class="pt-4 border-t-2 border-[#1F1D1A] space-y-3">
+      <div class="nb-tile bg-[#FFFCE1] p-2.5">
+        <p class="text-[11px] font-extrabold text-[#1F1D1A] mb-2 px-1">Zeu-Bots Crew</p>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            (click)="selectTab('speed')"
+            title="Scout · Jump to Speed & Signal"
+            class="flex flex-col items-center p-1 rounded-lg border-2 transition-colors cursor-pointer"
+            [class.bg-[#CFEBFF]]="state.activeTab() === 'speed' || state.activeTab() === 'overview'"
+            [class.border-[#1F1D1A]]="state.activeTab() === 'speed' || state.activeTab() === 'overview'"
+            [class.border-transparent]="state.activeTab() !== 'speed' && state.activeTab() !== 'overview'"
+            [class.hover:bg-[#CFEBFF]/55]="true"
+          >
+            <img
+              src="/src/assets/images/zeubot_scout_1796741173168.jpg"
+              alt="Scout mini-bot"
+              referrerpolicy="no-referrer"
+              class="w-10 h-10 object-contain mix-blend-multiply animate-bot-patrol"
+            />
+            <span class="text-[10px] font-bold text-[#1F1D1A]">Scout</span>
+          </button>
+
+          <button
+            type="button"
+            (click)="selectTab('devices')"
+            title="Node · Jump to Devices"
+            class="flex flex-col items-center p-1 rounded-lg border-2 transition-colors cursor-pointer"
+            [class.bg-[#FFDDB0]]="state.activeTab() === 'devices'"
+            [class.border-[#1F1D1A]]="state.activeTab() === 'devices'"
+            [class.border-transparent]="state.activeTab() !== 'devices'"
+            [class.hover:bg-[#FFDDB0]/65]="true"
+          >
+            <img
+              src="/src/assets/images/zeubot_node_1796741180868.jpg"
+              alt="Node mini-bot"
+              referrerpolicy="no-referrer"
+              class="w-10 h-10 object-contain mix-blend-multiply animate-bot-float"
+            />
+            <span class="text-[10px] font-bold text-[#1F1D1A]">Node</span>
+          </button>
+
+          <button
+            type="button"
+            (click)="selectTab('battery')"
+            title="Volt · Jump to Battery"
+            class="flex flex-col items-center p-1 rounded-lg border-2 transition-colors cursor-pointer"
+            [class.bg-[#FFBE91]]="state.activeTab() === 'battery'"
+            [class.border-[#1F1D1A]]="state.activeTab() === 'battery'"
+            [class.border-transparent]="state.activeTab() !== 'battery'"
+            [class.hover:bg-[#FFBE91]/65]="true"
+          >
+            <img
+              src="/src/assets/images/zeubot_volt_1796741189063.jpg"
+              alt="Volt mini-bot"
+              referrerpolicy="no-referrer"
+              class="w-10 h-10 object-contain mix-blend-multiply animate-bot-patrol"
+            />
+            <span class="text-[10px] font-bold text-[#1F1D1A]">Volt</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nb-tile bg-[#CFEBFF] p-3.5">
+        <p class="text-xs font-bold text-[#1F1D1A] truncate">
           {{ state.signalMetrics().routerModel }} · {{ state.settings().ssid }}
         </p>
-        <p class="text-xs text-[#2B5170] mt-1 font-mono tabular-nums">
+        <p class="text-xs font-semibold text-[#0C3B5E] mt-1 font-mono tabular-nums">
           {{ state.bridgeConnected() ? 'Live Bridge' : 'Demo Mode' }} · {{ state.signalQuality().label }}
         </p>
       </div>
 
       <div class="flex items-center justify-between gap-2 px-1">
-        <span class="text-xs font-medium text-[#57524A]">Wi-Fi Radio</span>
+        <span class="text-xs font-bold text-[#1F1D1A]">Wi-Fi Radio</span>
         <button
           type="button"
           (click)="state.toggleWifi()"
-          class="px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+          class="nb-btn-sm px-3 py-1 rounded-lg text-xs font-bold cursor-pointer"
           [class.bg-[#1F1D1A]]="state.settings().wifiEnabled"
           [class.text-[#FFFCE1]]="state.settings().wifiEnabled"
-          [class.bg-[#E6DEC6]]="!state.settings().wifiEnabled"
-          [class.text-[#57524A]]="!state.settings().wifiEnabled"
+          [class.bg-[#FFFDF7]]="!state.settings().wifiEnabled"
+          [class.text-[#1F1D1A]]="!state.settings().wifiEnabled"
         >
           {{ state.settings().wifiEnabled ? 'On' : 'Off' }}
         </button>
       </div>
 
       <div class="flex items-center justify-between gap-2 px-1">
-        <span class="text-xs font-medium text-[#57524A]">5G Data</span>
+        <span class="text-xs font-bold text-[#1F1D1A]">5G Data</span>
         <button
           type="button"
           (click)="state.toggleMobileData()"
-          class="px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+          class="nb-btn-sm px-3 py-1 rounded-lg text-xs font-bold cursor-pointer"
           [class.bg-[#1F1D1A]]="state.settings().mobileDataEnabled"
           [class.text-[#FFFCE1]]="state.settings().mobileDataEnabled"
-          [class.bg-[#E6DEC6]]="!state.settings().mobileDataEnabled"
-          [class.text-[#57524A]]="!state.settings().mobileDataEnabled"
+          [class.bg-[#FFFDF7]]="!state.settings().mobileDataEnabled"
+          [class.text-[#1F1D1A]]="!state.settings().mobileDataEnabled"
         >
           {{ state.settings().mobileDataEnabled ? 'On' : 'Off' }}
         </button>
@@ -97,39 +160,51 @@
   <!-- Main Workspace Column -->
   <div class="flex-1 min-w-0 flex flex-col">
     <!-- Top Header Bar -->
-    <header class="border-b border-[#E6DEC6] bg-[#FFFDF4] px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-3 min-w-0">
+    <header class="border-b-2 border-[#1F1D1A] bg-[#FFFDF7] px-4 sm:px-8 py-3.5 flex items-center justify-between gap-3 sm:gap-4">
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <button
           type="button"
           (click)="mobileMenuOpen.set(!mobileMenuOpen())"
           [attr.aria-expanded]="mobileMenuOpen()"
           aria-label="Toggle navigation menu"
-          class="lg:hidden p-2 rounded-xl border border-[#E6DEC6] bg-[#FFFCE1] text-[#1F1D1A] cursor-pointer"
+          class="lg:hidden nb-btn-sm p-2 rounded-xl bg-[#FFDDB0] text-[#1F1D1A] cursor-pointer shrink-0"
         >
           <mat-icon class="!text-[20px] !w-[20px] !h-[20px] leading-none">
             {{ mobileMenuOpen() ? 'close' : 'menu' }}
           </mat-icon>
         </button>
 
+        <div class="lg:hidden bg-white border-2 border-[#1F1D1A] rounded-lg px-1.5 py-0.5 shadow-[2px_2px_0px_#1F1D1A] shrink-0">
+          <img
+            src="/assets/aistudio/Zeu-Fi_Router_Logo_Splash_fa1b5d57.png"
+            alt="Zeu-Fi Router Logo"
+            referrerpolicy="no-referrer"
+            class="h-7 w-auto object-contain block"
+          />
+        </div>
+
         <div class="min-w-0">
-          <p class="text-xs text-[#57524A] whitespace-nowrap truncate">
-            Airtel 5G <span aria-hidden="true">/</span> {{ activeTabLabel() }}
+          <p class="text-[11px] sm:text-xs font-semibold text-[#57524A] whitespace-nowrap truncate">
+            Zeu-Fi <span aria-hidden="true">/</span> {{ activeTabLabel() }}
           </p>
-          <h1 class="font-display text-lg sm:text-xl font-bold text-[#1F1D1A] whitespace-nowrap truncate">
+          <h1 class="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-[#1F1D1A] whitespace-nowrap truncate">
             {{ activeTabLabel() }}
           </h1>
         </div>
       </div>
 
-      <div class="flex items-center gap-3 shrink-0">
+      <div class="flex items-center gap-3 sm:gap-4 shrink-0">
+        <app-bot-companion />
+
         <button
           type="button"
           (click)="state.rebootRouter()"
           [disabled]="state.isRebooting()"
-          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#E6DEC6] bg-[#FFDDB0]/70 hover:bg-[#FFBE91] text-xs font-semibold text-[#1F1D1A] whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+          class="nb-btn inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#FFBE91] hover:bg-[#FFDDB0] text-xs font-bold text-[#1F1D1A] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
         >
           <mat-icon class="!text-[16px] !w-[16px] !h-[16px] leading-none">restart_alt</mat-icon>
-          <span>Reboot Router</span>
+          <span class="hidden sm:inline">Reboot Router</span>
+          <span class="sm:hidden">Reboot</span>
         </button>
       </div>
     </header>
@@ -138,16 +213,19 @@
     @if (mobileMenuOpen()) {
       <nav
         aria-label="Mobile sections"
-        class="lg:hidden border-b border-[#E6DEC6] bg-[#FFFDF4] px-4 py-3 space-y-1"
+        class="lg:hidden border-b-2 border-[#1F1D1A] bg-[#FFDDB0] px-4 py-3 space-y-2"
       >
         @for (item of navItems; track item.id) {
           <button
             type="button"
             (click)="selectTab(item.id)"
-            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium cursor-pointer"
-            [class.bg-[#FFDDB0]]="state.activeTab() === item.id"
-            [class.text-[#1F1D1A]]="state.activeTab() === item.id"
-            [class.text-[#57524A]]="state.activeTab() !== item.id"
+            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold cursor-pointer border-2"
+            [class.bg-[#FFBE91]]="state.activeTab() === item.id"
+            [class.border-[#1F1D1A]]="state.activeTab() === item.id"
+            [class.shadow-[3px_3px_0px_#1F1D1A]]="state.activeTab() === item.id"
+            [class.text-[#1F1D1A]]="true"
+            [class.bg-[#FFFCE1]]="state.activeTab() !== item.id"
+            [class.border-[#1F1D1A]]="state.activeTab() !== item.id"
           >
             <span class="flex items-center gap-2.5">
               <mat-icon class="!text-[18px] !w-[18px] !h-[18px]">{{ item.icon }}</mat-icon>
@@ -158,19 +236,17 @@
       </nav>
     }
 
-    <!-- Mobile Horizontal Pill-Free Quick Tabs (always accessible without opening menu) -->
-    <div class="lg:hidden border-b border-[#E6DEC6] bg-[#FFFCE1] px-4 py-2 overflow-x-auto flex items-center gap-2">
+    <!-- Mobile Quick Tabs -->
+    <div class="lg:hidden border-b-2 border-[#1F1D1A] bg-[#FFFCE1] px-4 py-2.5 overflow-x-auto flex items-center gap-2">
       @for (item of navItems; track item.id) {
         <button
           type="button"
           (click)="selectTab(item.id)"
-          class="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          class="nb-btn-sm px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           [class.bg-[#1F1D1A]]="state.activeTab() === item.id"
           [class.text-[#FFFCE1]]="state.activeTab() === item.id"
-          [class.bg-[#FFFDF4]]="state.activeTab() !== item.id"
-          [class.text-[#57524A]]="state.activeTab() !== item.id"
-          [class.border]="state.activeTab() !== item.id"
-          [class.border-[#E6DEC6]]="state.activeTab() !== item.id"
+          [class.bg-[#FFFDF7]]="state.activeTab() !== item.id"
+          [class.text-[#1F1D1A]]="state.activeTab() !== item.id"
         >
           {{ item.label }}
         </button>
@@ -181,63 +257,63 @@
     <main #mainContainer class="flex-1 p-4 sm:p-8 max-w-[1360px] w-full mx-auto space-y-6">
       @switch (state.activeTab()) {
         @case ('overview') {
-          <!-- 4-Card KPI Summary Row -->
-          <section aria-label="Router Key Metrics" class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 animate-card">
-            <div class="bg-[#FFFDF5] border border-[#E6DEC6] rounded-2xl p-5 flex flex-col justify-between">
-              <p class="text-xs font-medium text-[#57524A]">Current Download</p>
+          <!-- 4-Card Color-Blocked KPI Summary Row -->
+          <section aria-label="Router Key Metrics" class="grid grid-cols-2 xl:grid-cols-4 gap-4 animate-card">
+            <div class="nb-tile bg-[#CFEBFF] p-5 flex flex-col justify-between">
+              <p class="text-xs font-bold text-[#0C3B5E]">Current Download</p>
               <div class="mt-2 flex items-baseline gap-1.5">
-                <span class="text-2xl font-bold text-[#1F1D1A] font-mono tabular-nums">
+                <span class="text-3xl font-extrabold text-[#1F1D1A] font-mono tabular-nums">
                   {{ state.displayedDownloadMbps().toFixed(1) }}
                 </span>
-                <span class="text-xs text-[#57524A]">/ {{ state.throughput().capMbps.toFixed(0) }} Mbps</span>
+                <span class="text-xs font-semibold text-[#0C3B5E]">/ {{ state.throughput().capMbps.toFixed(0) }} Mbps</span>
               </div>
-              <p class="text-xs text-[#57524A] mt-2 font-mono tabular-nums">
+              <p class="text-xs font-semibold text-[#0C3B5E] mt-2 font-mono tabular-nums">
                 Up {{ state.displayedUploadMbps().toFixed(1) }} Mbps · {{ state.currentPingMs() }} ms ping
               </p>
             </div>
 
-            <div class="bg-[#FFFDF5] border border-[#E6DEC6] rounded-2xl p-5 flex flex-col justify-between">
-              <p class="text-xs font-medium text-[#57524A]">Connected Devices</p>
+            <div class="nb-tile bg-[#FFDDB0] p-5 flex flex-col justify-between">
+              <p class="text-xs font-bold text-[#1F1D1A]">Connected Devices</p>
               <div class="mt-2 flex items-baseline gap-1.5">
                 <span
                   data-testid="overview-active-devices-count"
-                  class="text-2xl font-bold text-[#1F1D1A] font-mono tabular-nums"
+                  class="text-3xl font-extrabold text-[#1F1D1A] font-mono tabular-nums"
                 >
                   {{ state.activeDevices().length }}
                 </span>
-                <span class="text-xs text-[#57524A]">online now</span>
+                <span class="text-xs font-semibold text-[#57524A]">online now</span>
               </div>
-              <p class="text-xs text-[#57524A] mt-2">
+              <p class="text-xs font-semibold text-[#57524A] mt-2">
                 {{ state.blockedDevicesCount() }} blocked · {{ state.settings().wifiBandMode }}
               </p>
             </div>
 
-            <div class="bg-[#FFFDF5] border border-[#E6DEC6] rounded-2xl p-5 flex flex-col justify-between">
-              <p class="text-xs font-medium text-[#57524A]">Battery Status</p>
+            <div class="nb-tile bg-[#FFBE91] p-5 flex flex-col justify-between">
+              <p class="text-xs font-bold text-[#1F1D1A]">Battery Status</p>
               <div class="mt-2 flex items-baseline gap-1.5">
-                <span class="text-2xl font-bold text-[#1F1D1A] font-mono tabular-nums">
+                <span class="text-3xl font-extrabold text-[#1F1D1A] font-mono tabular-nums">
                   {{ state.battery().levelPercent }}%
                 </span>
-                <span class="text-xs text-[#57524A]">
+                <span class="text-xs font-semibold text-[#1F1D1A]">
                   {{ state.battery().isCharging ? 'Charging' : state.batteryRuntimeLabel() + ' left' }}
                 </span>
               </div>
-              <p class="text-xs text-[#57524A] mt-2">
+              <p class="text-xs font-semibold text-[#1F1D1A] mt-2">
                 {{ state.settings().batterySaverEnabled ? 'Battery Saver Active' : 'Standard Power Profile' }}
               </p>
             </div>
 
-            <div class="bg-[#CFEBFF]/50 border border-[#B2D9F7] rounded-2xl p-5 flex flex-col justify-between">
-              <p class="text-xs font-medium text-[#0C3B5E]">5G Network & Plan</p>
-              <div class="mt-2 flex items-baseline gap-1.5">
-                <span class="text-2xl font-bold text-[#0C3B5E] font-display">
+            <div class="nb-tile bg-[#FFFDF7] p-5 flex flex-col justify-between">
+              <p class="text-xs font-bold text-[#57524A]">5G Network &amp; Plan</p>
+              <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-3xl font-extrabold text-[#1F1D1A] font-display">
                   {{ state.signalQuality().label }}
                 </span>
-                <span class="text-xs text-[#2B5170] font-mono tabular-nums">
+                <span class="text-xs font-bold text-[#0C3B5E] font-mono tabular-nums">
                   {{ state.signalMetrics().rsrpDbm }} dBm
                 </span>
               </div>
-              <p class="text-xs text-[#2B5170] mt-2 font-mono tabular-nums">
+              <p class="text-xs font-semibold text-[#57524A] mt-2 font-mono tabular-nums">
                 Unlimited 5G · {{ state.signalMetrics().monthlyUsedGb.toFixed(1) }} GB used
               </p>
             </div>
@@ -246,21 +322,19 @@
           <!-- Quick Router Control Bar -->
           <section
             aria-label="Quick Router Controls"
-            class="bg-[#FFDDB0]/45 border border-[#E6DEC6] rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 animate-card"
+            class="nb-tile bg-[#FFFDF7] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 animate-card"
           >
-            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-              <span class="text-xs font-semibold text-[#1F1D1A] mr-1">Quick Controls:</span>
+            <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+              <span class="text-xs font-extrabold text-[#1F1D1A] mr-1">Quick Controls:</span>
 
               <button
                 type="button"
                 (click)="state.toggleWifi()"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                class="nb-btn-sm inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer"
                 [class.bg-[#1F1D1A]]="state.settings().wifiEnabled"
                 [class.text-[#FFFCE1]]="state.settings().wifiEnabled"
-                [class.bg-[#FFFDF5]]="!state.settings().wifiEnabled"
-                [class.text-[#57524A]]="!state.settings().wifiEnabled"
-                [class.border]="!state.settings().wifiEnabled"
-                [class.border-[#E6DEC6]]="!state.settings().wifiEnabled"
+                [class.bg-[#FFFCE1]]="!state.settings().wifiEnabled"
+                [class.text-[#1F1D1A]]="!state.settings().wifiEnabled"
               >
                 <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">
                   {{ state.settings().wifiEnabled ? 'wifi' : 'wifi_off' }}
@@ -271,13 +345,11 @@
               <button
                 type="button"
                 (click)="state.toggleMobileData()"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                class="nb-btn-sm inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer"
                 [class.bg-[#1F1D1A]]="state.settings().mobileDataEnabled"
                 [class.text-[#FFFCE1]]="state.settings().mobileDataEnabled"
-                [class.bg-[#FFFDF5]]="!state.settings().mobileDataEnabled"
-                [class.text-[#57524A]]="!state.settings().mobileDataEnabled"
-                [class.border]="!state.settings().mobileDataEnabled"
-                [class.border-[#E6DEC6]]="!state.settings().mobileDataEnabled"
+                [class.bg-[#FFFCE1]]="!state.settings().mobileDataEnabled"
+                [class.text-[#1F1D1A]]="!state.settings().mobileDataEnabled"
               >
                 <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">5g</mat-icon>
                 <span>5G Data {{ state.settings().mobileDataEnabled ? 'On' : 'Off' }}</span>
@@ -286,13 +358,11 @@
               <button
                 type="button"
                 (click)="state.toggleDataSaver()"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                class="nb-btn-sm inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer"
                 [class.bg-[#FFBE91]]="state.settings().dataSaverEnabled"
                 [class.text-[#1F1D1A]]="state.settings().dataSaverEnabled"
-                [class.bg-[#FFFDF5]]="!state.settings().dataSaverEnabled"
-                [class.text-[#57524A]]="!state.settings().dataSaverEnabled"
-                [class.border]="!state.settings().dataSaverEnabled"
-                [class.border-[#E6DEC6]]="!state.settings().dataSaverEnabled"
+                [class.bg-[#CFEBFF]]="!state.settings().dataSaverEnabled"
+                [class.text-[#1F1D1A]]="!state.settings().dataSaverEnabled"
               >
                 <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">tune</mat-icon>
                 <span>{{ state.settings().dataSaverEnabled ? '10 Mbps Cap' : '15 Mbps Full' }}</span>
@@ -302,7 +372,7 @@
             <button
               type="button"
               (click)="selectTab('settings')"
-              class="inline-flex items-center gap-1 text-xs font-semibold text-[#1F1D1A] hover:underline cursor-pointer"
+              class="inline-flex items-center gap-1 text-xs font-bold text-[#1F1D1A] hover:underline cursor-pointer whitespace-nowrap"
             >
               <span>All Router Settings</span>
               <mat-icon class="!text-[15px] !w-[15px] !h-[15px]">chevron_right</mat-icon>
@@ -357,12 +427,12 @@
     </main>
   </div>
 
-  <!-- Floating Non-Shifting Toast Notification -->
+  <!-- Floating Neo-Brutalist Toast Notification -->
   @if (state.toastMessage(); as msg) {
     <div
       role="status"
       aria-live="polite"
-      class="fixed bottom-5 right-5 z-40 max-w-sm flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#1F1D1A] text-[#FFFCE1] text-xs sm:text-sm font-medium shadow-md"
+      class="fixed bottom-5 right-5 z-40 max-w-sm flex items-center justify-between gap-3 px-4 py-3 rounded-xl border-2 border-[#1F1D1A] bg-[#1F1D1A] text-[#FFFCE1] text-xs sm:text-sm font-semibold shadow-[4px_4px_0px_#FFBE91]"
     >
       <span class="flex items-center gap-2">
         <mat-icon class="!text-[18px] !w-[18px] !h-[18px] text-[#FFBE91] shrink-0">check_circle</mat-icon>
@@ -385,25 +455,25 @@
       role="dialog"
       aria-modal="true"
       aria-label="Rebooting Router"
-      class="fixed inset-0 z-50 bg-[#1F1D1A]/50 backdrop-blur-xs flex items-center justify-center p-4"
+      class="fixed inset-0 z-50 bg-[#1F1D1A]/60 backdrop-blur-xs flex items-center justify-center p-4"
     >
-      <div class="bg-[#FFFDF5] border border-[#E6DEC6] rounded-2xl p-6 max-w-sm w-full shadow-md text-center">
-        <div class="w-12 h-12 rounded-2xl bg-[#FFDDB0] mx-auto flex items-center justify-center">
+      <div class="nb-card bg-[#FFFDF7] p-6 max-w-sm w-full text-center">
+        <div class="w-12 h-12 rounded-xl border-2 border-[#1F1D1A] bg-[#FFDDB0] shadow-[3px_3px_0px_#1F1D1A] mx-auto flex items-center justify-center">
           <mat-icon class="!text-[26px] !w-[26px] !h-[26px] text-[#1F1D1A] animate-spin">sync</mat-icon>
         </div>
-        <h2 class="font-display text-lg font-bold text-[#1F1D1A] mt-4">
-          Rebooting Airtel 5G Router
+        <h2 class="font-display text-xl font-extrabold text-[#1F1D1A] mt-4">
+          Rebooting Zeu-Fi Router
         </h2>
-        <p class="text-xs text-[#57524A] mt-1">
+        <p class="text-xs font-medium text-[#57524A] mt-1">
           Restarting 5G NR modem and Wi-Fi radios...
         </p>
-        <div class="w-full h-2 bg-[#FFFCE1] border border-[#E6DEC6] rounded-full overflow-hidden mt-4">
+        <div class="w-full h-3 bg-[#FFFCE1] border-2 border-[#1F1D1A] rounded-lg overflow-hidden mt-4">
           <div
-            class="h-full bg-[#1F1D1A] transition-all duration-300"
+            class="h-full bg-[#FFBE91] border-r-2 border-[#1F1D1A] transition-all duration-300"
             [style.width.%]="state.rebootProgress()"
           ></div>
         </div>
-        <p class="text-xs font-mono tabular-nums text-[#57524A] mt-2">
+        <p class="text-xs font-mono font-bold tabular-nums text-[#1F1D1A] mt-2">
           {{ state.rebootProgress() }}%
         </p>
       </div>

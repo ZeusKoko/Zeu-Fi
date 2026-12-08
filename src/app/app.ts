@@ -22,6 +22,7 @@ import {DevicesPanel} from './components/devices-panel';
 import {SignalPanel} from './components/signal-panel';
 import {BatteryPanel} from './components/battery-panel';
 import {SettingsPanel} from './components/settings-panel';
+import {BotCompanion} from './components/bot-companion';
 
 interface NavItem {
   id: RouterTab;
@@ -40,6 +41,7 @@ interface NavItem {
     SignalPanel,
     BatteryPanel,
     SettingsPanel,
+    BotCompanion,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
