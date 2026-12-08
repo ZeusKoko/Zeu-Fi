@@ -24,6 +24,7 @@ export interface ZltScriptAnalysis {
   includesSessionId: boolean;
   requestGetMethod: 'GET' | 'get' | 'POST';
   preLoginTokenCall: ZltPreLoginTokenCall | null;
+  postLoginTokenCmd: number | string | null;
   statusCmds: (number | string)[];
   postQueryCmds: (number | string)[];
   actionCmds: Partial<Record<string, number | string>>;
@@ -35,6 +36,7 @@ export interface ZltTelemetryDiagnostics {
   cmdsQueried: (number | string)[];
   cmdsSucceeded: number;
   cmdsAuthFailed: number;
+  cmdsRejected: number;
   matchedKeys: string[];
   samples: {cmd: string; ok: boolean; preview: string}[];
 }
@@ -168,7 +170,9 @@ export function extractViteChunkUrls(js: string, scriptUrl: string, baseUrl: str
   if (!js || !scriptUrl) return [];
   const chunkRegex = /["'](\.?\/?(?:assets\/)?[A-Za-z0-9_.-]{2,64}\.js)["']/gi;
   const vendorRegex = /(?:vue|pinia|axios|echarts|lodash|element|vant|antd|polyfill|vendor|crypto|sha256|md5|i18n|dayjs|moment|tailwind)/i;
-  const priorityRegex = /(?:home|overview|status|main|device|wifi|wlan|signal|battery|internet|net|wan|lan|dashboard|store|api|sim|mobile|router|terminal|client|dhcp|index)/i;
+  const skipSubpageRegex = /(?:adguard|openvpn|vlan|firewall|tr069|cwmp|ddns|upnp|dmz|sms|ussd|diagnos|ping|upgrade|fota|about|help|vpn|ipsec|pptp|l2tp|gre|multipleDhcp|portForward|urlFilter|staticRoute|syslog|snmp|igmp)/i;
+  const i18nLangRegex = /(?:^|\/)[a-z]{2}(?:[_-][a-zA-Z]{2,4})?\.[0-9a-f]{6,16}\.js$/i;
+  const priorityRegex = /(?:home|overview|status|main|device|wifi|wlan|signal|battery|internet|net|wan|lan|dashboard|store|api|sim|mobile|router|terminal|client|dhcp|index|loop|config|traffic|flow|lte|5g|nr|modem|cell|apn|speed|throughput|mbps|connected|sta)/i;
 
   const seen = new Set<string>();
   const scored: {url: string; score: number}[] = [];
@@ -180,9 +184,11 @@ export function extractViteChunkUrls(js: string, scriptUrl: string, baseUrl: str
     return [];
   }
 
-  while ((match = chunkRegex.exec(js)) !== null && scored.length < 60) {
+  while ((match = chunkRegex.exec(js)) !== null) {
     const rawPath = match[1];
-    if (vendorRegex.test(rawPath)) continue;
+    if (vendorRegex.test(rawPath) || skipSubpageRegex.test(rawPath) || i18nLangRegex.test(rawPath)) {
+      continue;
+    }
     try {
       const resolveAgainst =
         rawPath.startsWith('assets/') || rawPath.startsWith('/') ? `${baseUrl}/` : scriptBase;
@@ -199,7 +205,7 @@ export function extractViteChunkUrls(js: string, scriptUrl: string, baseUrl: str
   }
 
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, 10).map((s) => s.url);
+  return scored.slice(0, 14).map((s) => s.url);
 }
 
 export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAnalysis {
@@ -212,6 +218,7 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     includesSessionId: false,
     requestGetMethod: 'GET',
     preLoginTokenCall: null,
+    postLoginTokenCmd: null,
     statusCmds: [],
     postQueryCmds: [],
     actionCmds: {},
@@ -393,7 +400,14 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     }
   }
 
-  // 5. Build variable/property -> UUID lookup table so `request_get(CMD_INFO)` resolves too
+  // 5. Capture post-login `sessionStorage.token` refresh UUID (e.g. `f3b70f2f-...`) so we don't treat it as telemetry
+  const postTokenMatch =
+    /request_get\(\s*["']([^"']{4,64})["']\s*\)\s*;?\s*sessionStorage\.token\s*=/i.exec(js);
+  if (postTokenMatch) {
+    result.postLoginTokenCmd = postTokenMatch[1];
+  }
+
+  // Build variable/property -> UUID lookup table so `request_get(CMD_INFO)` resolves too
   const uuidVarMap = new Map<string, string>();
   const uuidAssignRegex =
     /([A-Za-z_$][A-Za-z0-9_$]{0,40})\s*[:=]\s*["']([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})["']/gi;
@@ -401,6 +415,30 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
   while ((uaM = uuidAssignRegex.exec(js)) !== null) {
     if (!uuidVarMap.has(uaM[1])) {
       uuidVarMap.set(uaM[1], uaM[2]);
+    }
+  }
+
+  // Locate core Pinia/store dashboard data loaders (`getLoopData`, `getConfigData`, `getInitData`, `getHomeInfo`, etc.)
+  const coreDashboardCmds = new Set<string>();
+  const storeLoaderRegex =
+    /\b(?:getLoopData|getConfigData|getInitData|getHomeData|getHomeInfo|getStatusData|getDeviceList|getClientList|getBatteryInfo|getTrafficData|getFlowData)\b\s*(?:[:=]\s*(?:async\s*)?(?:\([^)]{0,32}\)\s*=>|(?:async\s+)?function\s*\(|[A-Za-z_$]\w*\s*=>)|\([^)]{0,32}\)\s*(?:\{|=>))/gi;
+  let slM: RegExpExecArray | null;
+  while ((slM = storeLoaderRegex.exec(js)) !== null) {
+    const bodyWin = js.slice(slM.index, Math.min(js.length, slM.index + 2400));
+    const directCalls = /request_(?:get|post)\(\s*["']([^"']{4,64})["']/gi;
+    let dcM: RegExpExecArray | null;
+    while ((dcM = directCalls.exec(bodyWin)) !== null) {
+      coreDashboardCmds.add(dcM[1]);
+    }
+    const identCalls =
+      /request_(?:get|post)\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\.)?([A-Za-z_$][A-Za-z0-9_$]{1,40})\s*[,)]/gi;
+    let icM: RegExpExecArray | null;
+    while ((icM = identCalls.exec(bodyWin)) !== null) {
+      const resolved = uuidVarMap.get(icM[1]);
+      if (resolved) coreDashboardCmds.add(resolved);
+    }
+    if (result.snippets.length < 5) {
+      result.snippets.push(bodyWin.replace(/\s+/g, ' ').trim().slice(0, 500));
     }
   }
 
@@ -427,7 +465,7 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     },
     {
       name: 'traffic',
-      regex: /(?:thrpt|throughput|rx_?rate|tx_?rate|dl_?speed|ul_?speed|rxSpeed|txSpeed|downSpeed|upSpeed|monthly|traffic|wan_?link|wanLink|\bflow\b)/i,
+      regex: /(?:thrpt|throughput|rx_?rate|tx_?rate|dl_?speed|ul_?speed|rxSpeed|txSpeed|downSpeed|upSpeed|monthly|traffic|wan_?link|wanLink|\bflow\b|getLoopData)/i,
       weight: 5,
     },
     {
@@ -447,12 +485,12 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     },
     {
       name: 'info',
-      regex: /(?:device_?name|deviceName|hardware_?version|wa_inner_version|sw_?version|swVersion|\bmodel\b|firmware|sys_?info|sysInfo|devInfo|overview|dashboard)/i,
+      regex: /(?:device_?name|deviceName|hardware_?version|wa_inner_version|sw_?version|swVersion|\bmodel\b|firmware|sys_?info|sysInfo|devInfo|overview|dashboard|getConfigData|getInitData)/i,
       weight: 4,
     },
   ];
   const lowPriorityRegex =
-    /(?:\bsms\b|\bussd\b|\binbox\b|\boutbox\b|pin_?code|\bpuk\b|tr069|cwmp|firewall|port_?forward|\bdmz\b|\bupnp\b|\bddns\b|\bvpn\b|fota|upgrade|backup|restore|traceroute)/i;
+    /(?:\bsms\b|\bussd\b|\binbox\b|\boutbox\b|pin_?code|\bpuk\b|tr069|cwmp|firewall|port_?forward|\bdmz\b|\bupnp\b|\bddns\b|\bvpn\b|fota|upgrade|backup|restore|traceroute|adguard|openvpn|vlan|multipleDhcp)/i;
   const postQueryKeywordRegex =
     /(?:getSta|getDevice|getClient|getSignal|getBattery|getWifi|getFlow|getInfo|getStatus|getHome|getWan|getLan|getTerminal|dhcpList|station|sta_list|rsrp|sinr)/i;
 
@@ -474,7 +512,8 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
       val === 0 ||
       val === '0' ||
       val === result.loginCmd ||
-      val === result.preLoginTokenCall?.cmd
+      val === result.preLoginTokenCall?.cmd ||
+      val === result.postLoginTokenCmd
     ) {
       return;
     }
@@ -485,6 +524,19 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
 
     const ctx = `${before} ${after}`;
     let score = bootstrapCmds.has(key) ? 8 : 0;
+    if (coreDashboardCmds.has(key)) {
+      score += 20;
+    }
+
+    // Parameterless `request_get("uuid")` gets a bonus vs parameterized `request_get("uuid", {...})`
+    const callTail = js.slice(idx, Math.min(js.length, idx + 64));
+    if (isRequestGet) {
+      if (/request_get\(\s*["'][^"']+["']\s*\)/.test(callTail)) {
+        score += 4;
+      } else if (/request_get\(\s*["'][^"']+["']\s*,/.test(callTail)) {
+        score -= 3;
+      }
+    }
 
     for (const cat of telemetryCategories) {
       if (cat.regex.test(ctx)) {
@@ -492,7 +544,7 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
       }
     }
     if (lowPriorityRegex.test(ctx)) {
-      score -= 8;
+      score -= 15;
     }
 
     const existing = candidateMap.get(key);
@@ -535,13 +587,13 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
   let rpqM: RegExpExecArray | null;
   while ((rpqM = reqPostQueryRegex.exec(js)) !== null) {
     const ctx = js.slice(Math.max(0, rpqM.index - 180), Math.min(js.length, rpqM.index + 260));
-    if (postQueryKeywordRegex.test(ctx)) {
+    if (postQueryKeywordRegex.test(ctx) || coreDashboardCmds.has(rpqM[1])) {
       recordCandidate(rpqM[1], rpqM.index, false, true);
     }
   }
 
   // Always scan UUID string literals in command tables when fewer than 8 high-confidence telemetry hits exist
-  const highScoreCount = Array.from(candidateMap.values()).filter((c) => c.score >= 4).length;
+  const highScoreCount = Array.from(candidateMap.values()).filter((c) => c.score >= 8).length;
   if (highScoreCount < 8) {
     const uuidLiteralRegex =
       /["']([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})["']/gi;
@@ -587,7 +639,13 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
   let rpM: RegExpExecArray | null;
   while ((rpM = reqPostRegex.exec(js)) !== null) {
     const cmdVal = rpM[1];
-    if (cmdVal === result.loginCmd || cmdVal === result.preLoginTokenCall?.cmd) continue;
+    if (
+      cmdVal === result.loginCmd ||
+      cmdVal === result.preLoginTokenCall?.cmd ||
+      cmdVal === result.postLoginTokenCmd
+    ) {
+      continue;
+    }
     const beforeStart = Math.max(0, rpM.index - 110);
     const beforeCtx = js.slice(beforeStart, rpM.index);
     const afterCtx = js.slice(rpM.index, Math.min(js.length, rpM.index + 140));
@@ -637,6 +695,12 @@ export function isHttpCgiAuthFailure(json: Record<string, unknown>): boolean {
   return false;
 }
 
+export function isHttpCgiSessionExpired(json: Record<string, unknown>): boolean {
+  if (!isHttpCgiAuthFailure(json)) return false;
+  const msg = String(json['message'] ?? json['msg'] ?? json['error'] ?? '');
+  return /\b(?:NO_AUTH|UNAUTH|UNAUTHORIZED|SESSION_EXPIRED|NOT_LOGIN|NEED_LOGIN)\b/i.test(msg);
+}
+
 function toNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
@@ -676,32 +740,37 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
     .map((entry, idx): ConnectedDevice | null => {
       if (!entry || typeof entry !== 'object') return null;
       const item = entry as Record<string, unknown>;
-      const mac = String(
+      const rawMac =
         item['mac_addr'] ??
-          item['mac'] ??
-          item['Mac'] ??
-          item['macAddr'] ??
-          item['macAddress'] ??
-          `00:00:00:00:00:0${idx}`
-      );
-      const ip = String(
+        item['mac'] ??
+        item['Mac'] ??
+        item['macAddr'] ??
+        item['macAddress'];
+      const rawIp =
         item['ip_addr'] ??
-          item['ip'] ??
-          item['Ip'] ??
-          item['ipAddr'] ??
-          item['ipAddress'] ??
-          `192.168.1.${100 + idx}`
-      );
-      const hostname = String(
+        item['ip'] ??
+        item['Ip'] ??
+        item['ipAddr'] ??
+        item['ipAddress'];
+      const rawHostname =
         item['hostname'] ??
-          item['hostName'] ??
-          item['dev_name'] ??
-          item['devName'] ??
-          item['deviceName'] ??
-          item['HostName'] ??
-          item['name'] ??
-          item['alias'] ??
-          `Client ${idx + 1}`
+        item['hostName'] ??
+        item['dev_name'] ??
+        item['devName'] ??
+        item['deviceName'] ??
+        item['HostName'] ??
+        item['name'] ??
+        item['alias'];
+
+      const hasValidField = [rawMac, rawIp, rawHostname].some(
+        (v) => v !== undefined && v !== null && String(v).trim() !== ''
+      );
+      if (!hasValidField) return null;
+
+      const mac = String(rawMac && String(rawMac).trim() ? rawMac : `00:00:00:00:00:0${idx}`);
+      const ip = String(rawIp && String(rawIp).trim() ? rawIp : `192.168.1.${100 + idx}`);
+      const hostname = String(
+        rawHostname && String(rawHostname).trim() ? rawHostname : `Client ${idx + 1}`
       );
       const bandRaw = String(
         item['wifi_mode'] ??
@@ -767,11 +836,12 @@ export function parseZltStationList(rawStations: unknown): ConnectedDevice[] {
 }
 
 function isLikelyDeviceArray(arr: unknown[]): boolean {
-  if (arr.length === 0) return false;
-  const first = arr[0];
-  if (!first || typeof first !== 'object') return false;
-  const keys = Object.keys(first as Record<string, unknown>).join(',').toLowerCase();
-  return /(?:mac|ip|host|dev|name|sta|client)/.test(keys);
+  return arr.some((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const keys = Object.keys(entry as Record<string, unknown>);
+    if (keys.length === 0) return false;
+    return /(?:mac|ip|host|dev|name|sta|client)/.test(keys.join(',').toLowerCase());
+  });
 }
 
 function appendStationEntries(merged: Record<string, unknown>, list: unknown[]): void {
@@ -834,17 +904,47 @@ export function mergeHttpCgiChunk(
   chunk: Record<string, unknown>
 ): void {
   const dataVal = chunk['data'];
-  if (Array.isArray(dataVal)) {
-    if (dataVal.length === 0) {
-      merged['__has_empty_station_list'] = true;
-    } else if (isLikelyDeviceArray(dataVal) || !merged['station_list']) {
-      appendStationEntries(merged, dataVal);
+  const datasVal = chunk['datas'];
+
+  const handleArrayPayload = (arr: unknown[], treatEmptyAsDevices: boolean): void => {
+    if (arr.length === 0) {
+      if (treatEmptyAsDevices) {
+        merged['__has_empty_station_list'] = true;
+      }
+      return;
     }
+    const nonEmpty = arr.filter(
+      (entry): entry is Record<string, unknown> =>
+        Boolean(entry) && typeof entry === 'object' && Object.keys(entry as Record<string, unknown>).length > 0
+    );
+    if (nonEmpty.length === 0) {
+      // Ignore `[{}]` placeholder rows emitted by empty firmware config tables (e.g. cmd 115)
+      return;
+    }
+    if (isLikelyDeviceArray(nonEmpty)) {
+      appendStationEntries(merged, nonEmpty);
+    } else if (nonEmpty.length === 1) {
+      flattenObjectLevels(merged, nonEmpty[0]);
+    } else if (!merged['station_list']) {
+      appendStationEntries(merged, nonEmpty);
+    }
+  };
+
+  if (Array.isArray(dataVal)) {
+    handleArrayPayload(dataVal, true);
     return;
   }
 
   for (const [k, v] of Object.entries(chunk)) {
-    if (k === 'data' || k === 'success' || k === 'message' || k === 'cmd' || k === 'retcode' || k === 'code') {
+    if (
+      k === 'data' ||
+      k === 'datas' ||
+      k === 'success' ||
+      k === 'message' ||
+      k === 'cmd' ||
+      k === 'retcode' ||
+      k === 'code'
+    ) {
       continue;
     }
     if (v !== undefined && v !== null) {
@@ -854,6 +954,12 @@ export function mergeHttpCgiChunk(
         merged[k] = v;
       }
     }
+  }
+
+  if (Array.isArray(datasVal)) {
+    handleArrayPayload(datasVal, false);
+  } else if (datasVal && typeof datasVal === 'object') {
+    flattenObjectLevels(merged, datasVal as Record<string, unknown>);
   }
 
   if (dataVal && typeof dataVal === 'object') {
@@ -880,10 +986,23 @@ function parseThroughputMbps(rawVal: unknown, keyName: string): number {
 }
 
 function pickFirstKey(raw: Record<string, unknown>, keys: string[]): {key: string; value: unknown} | null {
-  for (const k of keys) {
-    const v = raw[k];
+  const lowerMap = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(raw)) {
     if (v !== undefined && v !== null && v !== '') {
-      return {key: k, value: v};
+      const lk = k.toLowerCase();
+      if (!lowerMap.has(lk)) {
+        lowerMap.set(lk, v);
+      }
+    }
+  }
+  for (const k of keys) {
+    const exact = raw[k];
+    if (exact !== undefined && exact !== null && exact !== '') {
+      return {key: k, value: exact};
+    }
+    const lowerVal = lowerMap.get(k.toLowerCase());
+    if (lowerVal !== undefined) {
+      return {key: k, value: lowerVal};
     }
   }
   return null;
@@ -942,6 +1061,7 @@ export function parseZltTelemetryPayload(
 
   const rsrpEntry = pickFirstKey(raw, [
     'Z5g_rsrp',
+    'RSRP_5G',
     'nr_rsrp',
     'nrRsrp',
     'nr5g_rsrp',
@@ -949,12 +1069,14 @@ export function parseZltTelemetryPayload(
     'rsrp5g',
     'ss_rsrp',
     'ssRsrp',
+    'RSRP',
     'rsrp',
     'lte_rsrp',
     'lteRsrp',
   ]);
   const sinrEntry = pickFirstKey(raw, [
     'Z5g_sinr',
+    'SINR_5G',
     'nr_sinr',
     'nrSinr',
     'nr5g_sinr',
@@ -962,18 +1084,21 @@ export function parseZltTelemetryPayload(
     'sinr5g',
     'ss_sinr',
     'ssSinr',
+    'SINR',
     'sinr',
     'lte_sinr',
     'lteSinr',
   ]);
   const rsrqEntry = pickFirstKey(raw, [
     'Z5g_rsrq',
+    'RSRQ_5G',
     'nr_rsrq',
     'nrRsrq',
     'nr5g_rsrq',
     'nr5gRsrq',
     'ss_rsrq',
     'ssRsrq',
+    'RSRQ',
     'rsrq',
     'lte_rsrq',
     'lteRsrq',
@@ -984,25 +1109,35 @@ export function parseZltTelemetryPayload(
   const sinrDb = sinrEntry ? toNumber(sinrEntry.value, 20) : 20;
   const rsrqDb = rsrqEntry ? toNumber(rsrqEntry.value, -9) : -9;
 
-  const netType = String(
-    raw['network_type'] ?? raw['netType'] ?? raw['networkType'] ?? raw['sysMode'] ?? raw['rat'] ?? 'NR5G'
-  );
-  const nrBand = String(
-    raw['nr5g_action_band'] ??
-      raw['nrBand'] ??
-      raw['band5g'] ??
-      raw['nr5gBand'] ??
-      raw['lteBand'] ??
-      raw['band'] ??
-      raw['freqBand'] ??
-      raw['workBand'] ??
-      'n78 (Sub-6 NR)'
-  );
+  const netTypeEntry = pickFirstKey(raw, [
+    'network_type_str',
+    'network_type',
+    'netType',
+    'networkType',
+    'sysMode',
+    'rat',
+  ]);
+  const netType = netTypeEntry ? String(netTypeEntry.value) : 'NR5G';
+
+  const bandEntry = pickFirstKey(raw, [
+    'nr5g_action_band',
+    'currentband_5g',
+    'nrBand',
+    'band5g',
+    'nr5gBand',
+    'currentband',
+    'lteBand',
+    'band',
+    'freqBand',
+    'workBand',
+  ]);
+  const nrBand = bandEntry ? String(bandEntry.value) : 'n78 (Sub-6 NR)';
+
   const modeRaw = String(
     raw['net_select'] ?? raw['networkMode'] ?? raw['netMode'] ?? raw['preferMode'] ?? '5G_AUTO'
   );
   const networkMode: NetworkMode =
-    modeRaw.includes('4G') || netType === 'LTE'
+    modeRaw.includes('4G') || (netType.includes('LTE') && !netType.includes('5G')) || netType === '4G'
       ? '4G LTE'
       : modeRaw.includes('ONLY')
       ? '5G Only'
@@ -1066,7 +1201,9 @@ export function parseZltTelemetryPayload(
     raw['list'];
   const devices = parseZltStationList(stationSource);
   const hasLiveDevices =
-    Array.isArray(stationSource) || raw['__has_empty_station_list'] === true;
+    devices.length > 0 ||
+    (Array.isArray(stationSource) && stationSource.length === 0) ||
+    raw['__has_empty_station_list'] === true;
 
   return {
     source: 'zlt-live',
@@ -1135,6 +1272,7 @@ export class ZltBridgeClient {
   private password: string = process.env['ZLT_ROUTER_PASSWORD'] ?? '';
   private sessionCookie = '';
   private sessionId = '';
+  private postToken = '';
   private protocol: ZltProtocolVariant | null = null;
   private statusCmds: (number | string)[] = [1, 101, 102, 105];
   private postQueryCmds: (number | string)[] = [];
@@ -1165,6 +1303,7 @@ export class ZltBridgeClient {
     this.connected = false;
     this.sessionCookie = '';
     this.sessionId = '';
+    this.postToken = '';
     this.protocol = null;
     this.postQueryCmds = [];
     this.requestGetMethod = 'GET';
@@ -1407,6 +1546,31 @@ export class ZltBridgeClient {
           }
           this.connected = true;
           this.lastError = null;
+          if (report.scriptAnalysis?.postLoginTokenCmd) {
+            try {
+              const postTokRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Referer: `${this.routerUrl}/index.html`,
+                },
+                body: JSON.stringify({
+                  method: this.requestGetMethod,
+                  cmd: report.scriptAnalysis.postLoginTokenCmd,
+                  sessionId: this.sessionId,
+                }),
+                signal: AbortSignal.timeout(3000),
+              });
+              if (postTokRes.ok) {
+                const tokJson = (await postTokRes.json()) as Record<string, unknown>;
+                if (tokJson['token']) {
+                  this.postToken = String(tokJson['token']);
+                }
+              }
+            } catch {
+              // Optional post-token step
+            }
+          }
           return {ok: true, report};
         }
 
@@ -1514,6 +1678,34 @@ export class ZltBridgeClient {
 
         this.connected = true;
         this.lastError = null;
+
+        // Fetch post-login POST token (required by firmware 4.1.25 `request_post`) if discovered
+        if (analysis?.postLoginTokenCmd) {
+          try {
+            const postTokRes = await fetch(`${this.routerUrl}/cgi-bin/http.cgi`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Referer: `${this.routerUrl}/index.html`,
+                ...(this.sessionCookie ? {Cookie: this.sessionCookie} : {}),
+              },
+              body: JSON.stringify({
+                method: this.requestGetMethod,
+                cmd: analysis.postLoginTokenCmd,
+                sessionId: this.sessionId,
+              }),
+              signal: AbortSignal.timeout(3000),
+            });
+            if (postTokRes.ok) {
+              const tokJson = (await postTokRes.json()) as Record<string, unknown>;
+              if (tokJson['token']) {
+                this.postToken = String(tokJson['token']);
+              }
+            }
+          } catch {
+            // Optional post-token step
+          }
+        }
         return {ok: true, report};
       }
 
@@ -1590,6 +1782,7 @@ export class ZltBridgeClient {
         ];
         let okCount = 0;
         let authFailCount = 0;
+        let rejectedCount = 0;
         const samples: {cmd: string; ok: boolean; preview: string}[] = [];
 
         const responses = await Promise.allSettled(
@@ -1605,6 +1798,7 @@ export class ZltBridgeClient {
                 method: q.method,
                 cmd: q.cmd,
                 ...(this.sessionId ? {sessionId: this.sessionId} : {}),
+                ...(q.method === 'POST' && this.postToken ? {token: this.postToken} : {}),
                 ...(this.includesLanguage ? {language: 'EN'} : {}),
               }),
               signal: AbortSignal.timeout(3500),
@@ -1626,7 +1820,8 @@ export class ZltBridgeClient {
           if (r.status !== 'fulfilled') continue;
           const item = r.value;
           if (!item.chunk) {
-            if (samples.length < 8) {
+            rejectedCount++;
+            if (samples.length < 10) {
               samples.push({
                 cmd: item.cmd,
                 ok: false,
@@ -1636,8 +1831,12 @@ export class ZltBridgeClient {
             continue;
           }
           if (isHttpCgiAuthFailure(item.chunk)) {
-            authFailCount++;
-            if (samples.length < 8) {
+            if (isHttpCgiSessionExpired(item.chunk)) {
+              authFailCount++;
+            } else {
+              rejectedCount++;
+            }
+            if (samples.length < 10) {
               samples.push({
                 cmd: item.cmd,
                 ok: false,
@@ -1648,7 +1847,7 @@ export class ZltBridgeClient {
           }
           okCount++;
           mergeHttpCgiChunk(merged, item.chunk);
-          if (samples.length < 8) {
+          if (samples.length < 10) {
             samples.push({
               cmd: item.cmd,
               ok: true,
@@ -1661,7 +1860,8 @@ export class ZltBridgeClient {
           cmdsQueried: queries.map((q) => q.cmd),
           cmdsSucceeded: okCount,
           cmdsAuthFailed: authFailCount,
-          matchedKeys: Object.keys(merged).filter((k) => !k.startsWith('__')).slice(0, 30),
+          cmdsRejected: rejectedCount,
+          matchedKeys: Object.keys(merged).filter((k) => !k.startsWith('__')).slice(0, 35),
           samples,
         };
         this.lastDiagnostics = diagnostics;
@@ -1756,6 +1956,7 @@ export class ZltBridgeClient {
             cmd: mappedCmd,
             ...params,
             ...(this.sessionId ? {sessionId: this.sessionId} : {}),
+            ...(this.postToken ? {token: this.postToken} : {}),
             ...(this.includesLanguage ? {language: 'EN'} : {}),
           }),
           signal: AbortSignal.timeout(5000),

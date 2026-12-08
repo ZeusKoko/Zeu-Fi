@@ -7,6 +7,7 @@ import {
   extractViteChunkUrls,
   hashPasswordForMode,
   isHttpCgiAuthFailure,
+  isHttpCgiSessionExpired,
   mergeHttpCgiChunk,
   parseZltTelemetryPayload,
   sanitizeManualSessionId,
@@ -288,5 +289,117 @@ test('parseZltTelemetryPayload reports hasLive* flags accurately and parses unit
   assert.equal(unitParsed.hasLiveDevices, true);
   assert.equal(unitParsed.devices.length, 2);
 });
+
+test('parseZltTelemetryPayload parses uppercase ZLT 4.1.25 signal keys and ignores datas:[{}] placeholder rows', () => {
+  const merged: Record<string, unknown> = {};
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    cmd: 1023,
+    SINR: '5',
+    SINR_5G: '',
+    RSRP: '-97',
+    RSRP_5G: '',
+    RSSI: '-81',
+    RSRQ: '-8',
+    RSRQ_5G: '',
+    PCI: '217+2',
+    network_type_str: 'LTE+5G',
+    currentband: 'B3+B1',
+    currentband_5g: 'n78',
+    wan_ip: '100.64.10.2',
+  });
+  // Empty table placeholder from cmd 115 must not invent a fake Client 1
+  mergeHttpCgiChunk(merged, {
+    success: true,
+    cmd: 115,
+    datas: [{}],
+  });
+
+  const snap = parseZltTelemetryPayload(merged, 'http://192.168.1.1', 'http-cgi');
+  assert.equal(snap.hasLiveSignal, true);
+  assert.equal(snap.rsrpDbm, -97);
+  assert.equal(snap.sinrDb, 5);
+  assert.equal(snap.rsrqDb, -8);
+  assert.equal(snap.nrBand, 'n78');
+  assert.equal(snap.hasLiveDevices, false);
+  assert.equal(snap.devices.length, 0);
+
+  // Real device rows inside plural `datas` array still map cleanly
+  const withRealDatas: Record<string, unknown> = {};
+  mergeHttpCgiChunk(withRealDatas, {
+    success: true,
+    cmd: 120,
+    datas: [
+      {hostName: 'WorkLaptop', ipAddr: '192.168.1.44', macAddr: 'AA:BB:CC:DD:EE:01', wifiBand: '5G'},
+    ],
+  });
+  const devSnap = parseZltTelemetryPayload(withRealDatas, 'http://192.168.1.1', 'http-cgi');
+  assert.equal(devSnap.hasLiveDevices, true);
+  assert.equal(devSnap.devices.length, 1);
+  assert.equal(devSnap.devices[0].name, 'WorkLaptop');
+});
+
+test('analyzeZltScriptBundle extracts Pinia store loaders, postLoginTokenCmd, and excludes token refresh from statusCmds', () => {
+  const real4125 = `
+    g = () => {
+      Request.request_get("5830c61a-620d-47da-ae47-33d8401401c4").then(e => {
+        let r = { username: u.username, passwd: sha256.exports.sha256((null == e ? void 0 : e.token) + u.password), token: e.token, sessionId: "" };
+        Request.request_post("d2aa9843-494b-4947-9621-a46ec652ecd9", r).then(async () => {
+          sessionStorage.setItem("sessionId", e.sessionId);
+          await Promise.all([n.getConfigData(), n.getLoopData(), n.getInitData()]);
+          let s = await Request.request_get("f3b70f2f-8721-48c4-87ec-22d8c92dd3c9");
+          sessionStorage.token = s.token;
+        });
+      });
+    };
+    const store = {
+      async getLoopData(e) {
+        return await Request.request_get("1111aaaa-2222-3333-4444-555566667777");
+      },
+      getConfigData() {
+        return Request.request_get("2222bbbb-3333-4444-5555-666677778888");
+      },
+      getInitData: async () => {
+        return Request.request_post("3333cccc-4444-5555-6666-777788889999", {});
+      }
+    };
+  `;
+  const analysis = analyzeZltScriptBundle(real4125, '/assets/index.8746195b.js');
+  assert.equal(analysis.postLoginTokenCmd, 'f3b70f2f-8721-48c4-87ec-22d8c92dd3c9');
+  assert.equal(analysis.statusCmds.includes('f3b70f2f-8721-48c4-87ec-22d8c92dd3c9'), false);
+  assert.equal(analysis.statusCmds.includes('1111aaaa-2222-3333-4444-555566667777'), true);
+  assert.equal(analysis.statusCmds.includes('2222bbbb-3333-4444-5555-666677778888'), true);
+  assert.equal(analysis.postQueryCmds.includes('3333cccc-4444-5555-6666-777788889999'), true);
+});
+
+test('isHttpCgiSessionExpired distinguishes NO_AUTH from parameter and LIMITED_ACCESS errors', () => {
+  assert.equal(isHttpCgiSessionExpired({success: false, message: 'NO_AUTH'}), true);
+  assert.equal(isHttpCgiSessionExpired({success: false, message: 'SESSION_EXPIRED'}), true);
+  assert.equal(
+    isHttpCgiSessionExpired({success: false, message: "Parameters of the CMD can't identify"}),
+    false
+  );
+  assert.equal(isHttpCgiSessionExpired({success: false, message: 'LIMITED_ACCESS'}), false);
+});
+
+test('extractViteChunkUrls skips i18n language bundles and adguard/openvpn/vlan chunks', () => {
+  const js = `
+    const chunks = [
+      "/assets/ar.a15e5e8f.js",
+      "/assets/sm.208461cb.js",
+      "/assets/adguardHome.ea9a6851.js",
+      "/assets/openvpnClient.1ffcf855.js",
+      "/assets/vlanSettings.270170ce.js",
+      "/assets/HomeOverview.a1b2c3d4.js",
+      "/assets/BatteryMonitor.e5f6a7b8.js"
+    ];
+  `;
+  const urls = extractViteChunkUrls(js, '/assets/index.8746195b.js', 'http://192.168.1.1');
+  assert.equal(urls.some((u) => u.includes('/ar.') || u.includes('/sm.')), false);
+  assert.equal(urls.some((u) => u.includes('adguard') || u.includes('openvpn') || u.includes('vlan')), false);
+  assert.equal(urls.includes('http://192.168.1.1/assets/HomeOverview.a1b2c3d4.js'), true);
+  assert.equal(urls.includes('http://192.168.1.1/assets/BatteryMonitor.e5f6a7b8.js'), true);
+});
+
 
 

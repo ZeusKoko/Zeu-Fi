@@ -253,6 +253,9 @@ import {
               @if (diag.cmdsAuthFailed > 0) {
                 <span class="text-[#9E2A1C]"> · {{ diag.cmdsAuthFailed }} NO_AUTH</span>
               }
+              @if (diag.cmdsRejected > 0) {
+                <span class="text-[#8A4B08]"> · {{ diag.cmdsRejected }} param/access rejected</span>
+              }
             </p>
             @if (diag.matchedKeys.length > 0) {
               <p class="break-all">Fields: {{ diag.matchedKeys.join(', ') }}</p>
