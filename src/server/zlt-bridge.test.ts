@@ -42,17 +42,21 @@ test('computeZltPasswordHash produces deterministic base64 sha256 output', () =>
   assert.equal(hash1.length, 44);
 });
 
-test('analyzeZltScriptBundle extracts login cmd, password field, hash mode, and status cmds', () => {
+test('analyzeZltScriptBundle ignores Axios vendor boilerplate and extracts real login cmd, password field, hash mode, and sessionId', () => {
   const sampleJs = `
-    function doLogin(u,p){return api("/cgi-bin/http.cgi",{method:"POST",cmd:101,username:u,passwd:md5(p),language:"EN"})}
-    function getSignal(){return api("/cgi-bin/http.cgi",{method:"GET",cmd:105,rsrp:true,sinr:true})}
-    function getStations(){return api("/cgi-bin/http.cgi",{method:"GET",cmd:108,station:true})}
+    // Axios vendor boilerplate near top of Vite bundle
+    if(isStandardBrowserWebWorkerEnv){let l=new XMLHttpRequest;if(e.auth){const t=e.auth.username||"",r=e.auth.password||"";headers.set("Authorization","Basic "+btoa(t+":"+r))}}
+    // Router app code further down
+    function doLogin(u,p){return api("/cgi-bin/http.cgi",{method:"POST",cmd:101,sessionId:"",username:u,passwd:md5(p),language:"EN"})}
+    function getSignal(){return api("/cgi-bin/http.cgi",{method:"GET",cmd:105,sessionId:sid,rsrp:true,sinr:true})}
+    function getStations(){return api("/cgi-bin/http.cgi",{method:"GET",cmd:108,sessionId:sid,station:true})}
   `;
   const analysis = analyzeZltScriptBundle(sampleJs, '/assets/index.8746195b.js');
   assert.equal(analysis.loginCmd, 101);
   assert.equal(analysis.passwordField, 'passwd');
   assert.equal(analysis.hashMode, 'md5');
   assert.equal(analysis.includesLanguage, true);
+  assert.equal(analysis.includesSessionId, true);
   assert.deepEqual(analysis.statusCmds, [105, 108]);
   assert.equal(hashPasswordForMode('test', 'md5').length, 32);
   assert.equal(hashPasswordForMode('test', 'sha256').length, 64);

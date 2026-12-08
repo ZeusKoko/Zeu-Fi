@@ -288,9 +288,9 @@ import {
                   <span> · statusCmds=[{{ sa.statusCmds.join(', ') }}]</span>
                 }
               </p>
-              @if (sa.snippets.length > 0) {
+              @for (snip of sa.snippets; track $index) {
                 <p class="text-[#766F64] font-mono break-all text-[11px]">
-                  Script hint: {{ sa.snippets[0] }}
+                  Script hint {{ $index + 1 }}: {{ snip }}
                 </p>
               }
             }

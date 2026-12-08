@@ -15,6 +15,7 @@ export interface ZltScriptAnalysis {
   passwordField: 'passwd' | 'password' | 'pwd' | null;
   hashMode: ZltHashMode | null;
   includesLanguage: boolean;
+  includesSessionId: boolean;
   statusCmds: number[];
   snippets: string[];
 }
@@ -132,6 +133,13 @@ export function extractHtmlHints(html: string): {title: string | null; scripts: 
   return {title, scripts};
 }
 
+function isVendorBoilerplate(windowText: string): boolean {
+  if (/http\.cgi|sessionId/i.test(windowText)) return false;
+  return /XMLHttpRequest|isStandardBrowserWebWorkerEnv|AxiosError|FormData|Basic\s*\+/i.test(
+    windowText
+  );
+}
+
 export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAnalysis {
   const result: ZltScriptAnalysis = {
     scriptUrl,
@@ -139,34 +147,90 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
     passwordField: null,
     hashMode: null,
     includesLanguage: false,
+    includesSessionId: false,
     statusCmds: [],
     snippets: [],
   };
 
   if (!js) return result;
 
-  // Locate login payload windows in minified JS (around passwd/password/login/sessionId)
-  const loginAnchorRegex = /(?:username|userName)[^;{]{0,260}(?:passwd|password|pwd)|(?:passwd|password|pwd)[^;{]{0,260}(?:username|userName)|cmd\s*:\s*\d{1,4}[^}]{0,220}(?:passwd|password|login)/gi;
-  let anchorMatch: RegExpExecArray | null;
-  const seenSnippets = new Set<string>();
+  const candidateWindows: {text: string; score: number}[] = [];
+  const seenCompact = new Set<string>();
 
-  while ((anchorMatch = loginAnchorRegex.exec(js)) !== null && result.snippets.length < 2) {
-    const start = Math.max(0, anchorMatch.index - 120);
-    const end = Math.min(js.length, anchorMatch.index + anchorMatch[0].length + 140);
+  const pushWindow = (centerIdx: number, matchLen: number, baseScore: number) => {
+    const start = Math.max(0, centerIdx - 140);
+    const end = Math.min(js.length, centerIdx + matchLen + 180);
     const windowText = js.slice(start, end);
+    if (isVendorBoilerplate(windowText)) return;
 
-    const cmdMatch = /cmd\s*:\s*(\d{1,4})/i.exec(windowText);
-    if (cmdMatch && result.loginCmd === null) {
-      result.loginCmd = Number(cmdMatch[1]);
+    const compact = windowText.replace(/\s+/g, ' ').trim();
+    if (!compact || seenCompact.has(compact.slice(0, 120))) return;
+    seenCompact.add(compact.slice(0, 120));
+
+    let score = baseScore;
+    if (/http\.cgi/i.test(windowText)) score += 5;
+    if (/sessionId/i.test(windowText)) score += 4;
+    if (/cmd\s*:\s*\d{1,4}/i.test(windowText)) score += 4;
+    if (/\b(?:passwd|password|pwd)\b/i.test(windowText)) score += 4;
+    if (/\b(?:login|username|userName)\b/i.test(windowText)) score += 3;
+
+    candidateWindows.push({text: windowText, score});
+  };
+
+  // Anchor 1: Router-specific `http.cgi` references
+  const cgiRegex = /http\.cgi/gi;
+  let m: RegExpExecArray | null;
+  let count = 0;
+  while ((m = cgiRegex.exec(js)) !== null && count < 20) {
+    pushWindow(m.index, m[0].length, 4);
+    count++;
+  }
+
+  // Anchor 2: Router-specific `sessionId` usages (never present in Axios/Vue core)
+  const sessionRegex = /sessionId/gi;
+  count = 0;
+  while ((m = sessionRegex.exec(js)) !== null && count < 30) {
+    pushWindow(m.index, m[0].length, 3);
+    count++;
+  }
+
+  // Anchor 3: `cmd: <num>` paired with login/password fields
+  const cmdLoginRegex =
+    /cmd\s*:\s*\d{1,4}[^;{}]{0,240}(?:passwd|password|pwd|login|username)|(?:passwd|password|pwd|login|username)[^;{}]{0,240}cmd\s*:\s*\d{1,4}/gi;
+  count = 0;
+  while ((m = cmdLoginRegex.exec(js)) !== null && count < 20) {
+    pushWindow(m.index, m[0].length, 5);
+    count++;
+  }
+
+  // Fallback Anchor 4: Non-vendor username+password blocks
+  const userPassRegex =
+    /(?:username|userName)[^;{]{0,200}(?:passwd|password|pwd)|(?:passwd|password|pwd)[^;{]{0,200}(?:username|userName)/gi;
+  count = 0;
+  while ((m = userPassRegex.exec(js)) !== null && count < 20) {
+    pushWindow(m.index, m[0].length, 2);
+    count++;
+  }
+
+  candidateWindows.sort((a, b) => b.score - a.score);
+
+  for (const w of candidateWindows) {
+    const windowText = w.text;
+
+    if (result.loginCmd === null && /\b(?:passwd|password|pwd|login|username|userName)\b/i.test(windowText)) {
+      const cmdMatch = /cmd\s*:\s*(\d{1,4})/i.exec(windowText);
+      if (cmdMatch) {
+        result.loginCmd = Number(cmdMatch[1]);
+      }
     }
 
-    if (!result.passwordField) {
+    if (!result.passwordField && !isVendorBoilerplate(windowText)) {
       if (/\bpasswd\b/i.test(windowText)) result.passwordField = 'passwd';
       else if (/\bpassword\b/i.test(windowText)) result.passwordField = 'password';
       else if (/\bpwd\b/i.test(windowText)) result.passwordField = 'pwd';
     }
 
-    if (!result.hashMode) {
+    if (!result.hashMode && /\b(?:passwd|password|pwd|login|http\.cgi)\b/i.test(windowText)) {
       if (/JSEncrypt|RSA|publicKey/i.test(windowText)) result.hashMode = 'rsa';
       else if (/CryptoJS\.AES|AES\.encrypt/i.test(windowText)) result.hashMode = 'aes';
       else if (/sha256/i.test(windowText)) result.hashMode = 'sha256';
@@ -178,22 +242,12 @@ export function analyzeZltScriptBundle(js: string, scriptUrl = ''): ZltScriptAna
       result.includesLanguage = true;
     }
 
-    const compact = windowText.replace(/\s+/g, ' ').trim().slice(0, 150);
-    if (compact && !seenSnippets.has(compact)) {
-      seenSnippets.add(compact);
-      result.snippets.push(compact);
+    if (/sessionId/i.test(windowText)) {
+      result.includesSessionId = true;
     }
-  }
 
-  // Fallback global hash scan around http.cgi if login window didn't reveal hashMode
-  if (!result.hashMode) {
-    const cgiIdx = js.indexOf('http.cgi');
-    if (cgiIdx !== -1) {
-      const cgiWindow = js.slice(Math.max(0, cgiIdx - 400), Math.min(js.length, cgiIdx + 400));
-      if (/JSEncrypt|RSA/i.test(cgiWindow)) result.hashMode = 'rsa';
-      else if (/AES\.encrypt/i.test(cgiWindow)) result.hashMode = 'aes';
-      else if (/sha256/i.test(cgiWindow)) result.hashMode = 'sha256';
-      else if (/\bmd5\b/i.test(cgiWindow)) result.hashMode = 'md5';
+    if (result.snippets.length < 3) {
+      result.snippets.push(windowText.replace(/\s+/g, ' ').trim().slice(0, 180));
     }
   }
 
@@ -466,7 +520,7 @@ export class ZltBridgeClient {
         method: 'POST',
         variant: 'http-cgi',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({method: 'GET', cmd: 0}),
+        body: JSON.stringify({method: 'GET', cmd: 0, sessionId: ''}),
       },
       {
         path: '/reqproc/proc_get?isTest=false&cmd=loginfo',
@@ -633,6 +687,7 @@ export class ZltBridgeClient {
         const loginPayload: Record<string, unknown> = {
           method: 'POST',
           cmd: loginCmd,
+          sessionId: '',
           username: 'admin',
           [passField]: encodedPass,
           ...(analysis?.includesLanguage ? {language: 'EN'} : {}),
